@@ -380,7 +380,36 @@ export function getStoredMenuPermissions(): MenuPermissionItem[] {
   try {
     const raw = localStorage.getItem(PERMS_STORAGE_KEY);
     if (!raw) return INITIAL_MENU_PERMISSIONS;
-    return JSON.parse(raw);
+    const parsed: MenuPermissionItem[] = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return INITIAL_MENU_PERMISSIONS;
+    }
+
+    // 코드(INITIAL_MENU_PERMISSIONS)에 새로 추가된 메뉴가 기존 localStorage에 없으면 자동 병합
+    const existingScreenIds = new Set(parsed.map((m) => m.screenId));
+    const existingUrls = new Set(parsed.map((m) => m.url));
+    const existingIds = new Set(parsed.map((m) => m.id));
+    let nextId = parsed.reduce((max, m) => Math.max(max, m.id || 0), 0) + 1;
+
+    const missing = INITIAL_MENU_PERMISSIONS.filter(
+      (initItem) => !existingScreenIds.has(initItem.screenId) && !existingUrls.has(initItem.url)
+    ).map((initItem) => {
+      if (!existingIds.has(initItem.id)) {
+        existingIds.add(initItem.id);
+        return initItem;
+      }
+      const uniqueId = nextId++;
+      existingIds.add(uniqueId);
+      return { ...initItem, id: uniqueId };
+    });
+
+    if (missing.length > 0) {
+      const merged = [...parsed, ...missing];
+      localStorage.setItem(PERMS_STORAGE_KEY, JSON.stringify(merged));
+      return merged;
+    }
+
+    return parsed;
   } catch {
     return INITIAL_MENU_PERMISSIONS;
   }
