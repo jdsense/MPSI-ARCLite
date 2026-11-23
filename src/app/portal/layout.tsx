@@ -4,7 +4,12 @@ import { useEffect, useState } from "react";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
-import { LogOut, Clock, Sun, Moon, Sparkles, RefreshCw, ShieldAlert, ArrowLeft } from "lucide-react";
+import { LogOut, Clock, Sun, Moon, Sparkles, RefreshCw, ShieldAlert, ArrowLeft, BookOpen, ExternalLink, X } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useRouter, usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import { NotificationCenter } from "@/components/layout/notification-center";
@@ -90,6 +95,7 @@ function PortalHeader({
   const isAdmin = role === "ADMIN";
   const [aiUsage, setAiUsage] = useState<HeaderAiUsage | null>(null);
   const [showUsageDetail, setShowUsageDetail] = useState(false);
+  const [isManualOpen, setIsManualOpen] = useState(false);
 
   const fetchUsage = async () => {
     try {
@@ -231,6 +237,59 @@ function PortalHeader({
           </div>
         )}
         */}
+
+        {/* 유저 매뉴얼 버튼 및 팝업 */}
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 gap-1.5 text-xs font-medium text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/60 cursor-pointer"
+          onClick={() => setIsManualOpen(true)}
+          title="ARCFORGE 유저 매뉴얼 보기"
+        >
+          <BookOpen className="h-3.5 w-3.5" />
+          <span>유저 매뉴얼</span>
+        </Button>
+
+        <Dialog open={isManualOpen} onOpenChange={setIsManualOpen}>
+          <DialogContent
+            showCloseButton={false}
+            className="sm:max-w-[92vw] w-[92vw] h-[88vh] p-0 gap-0 overflow-hidden flex flex-col"
+          >
+            <div className="flex items-center justify-between px-4 py-2.5 border-b bg-zinc-50 dark:bg-zinc-900 shrink-0">
+              <div className="flex items-center gap-2">
+                <BookOpen className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                <DialogTitle className="text-sm font-bold">
+                  ARCFORGE 유저 매뉴얼
+                </DialogTitle>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                  onClick={() => window.open("/api/v1/docs/manual", "_blank", "noopener,noreferrer")}
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>새 탭으로 열기</span>
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="h-7 w-7 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                  onClick={() => setIsManualOpen(false)}
+                  title="닫기"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+            <iframe
+              src="/api/v1/docs/manual"
+              title="ARCFORGE 유저 매뉴얼"
+              className="w-full flex-1 border-0 bg-white"
+            />
+          </DialogContent>
+        </Dialog>
 
         {/* 상단 업무 메모 알림 센터 */}
         <NotificationCenter />
