@@ -55,6 +55,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/portal/sales-order": "수주관리",
   "/portal/sales-order/drawing-reception": "도면접수 및 검토",
   "/portal/project": "프로젝트 관리",
+  "/portal/project/notification-log": "알람로그",
 
   // 3. 공정작업관리 (MPSI - 우성정공 - 뉴몰드 SCM 연동)
   "/portal/process": "공정작업관리",

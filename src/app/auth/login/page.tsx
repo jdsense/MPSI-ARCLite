@@ -208,7 +208,7 @@ export default function LoginPage() {
                 Enterprise Platform
               </span>
               <span className="text-[10px] text-blue-200/70 font-mono">
-                v2.6 Cloud Connected
+                v1.0
               </span>
             </div>
           </div>

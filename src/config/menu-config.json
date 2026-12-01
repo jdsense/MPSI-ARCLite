@@ -20,6 +20,14 @@
           "ADMIN",
           "MPSI"
         ]
+      },
+      {
+        "id": "project-notification-log",
+        "title": "알람로그",
+        "url": "/portal/project/notification-log",
+        "roles": [
+          "ADMIN"
+        ]
       }
     ]
   },

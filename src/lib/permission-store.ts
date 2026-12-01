@@ -348,6 +348,19 @@ export const INITIAL_MENU_PERMISSIONS: MenuPermissionItem[] = [
       VENDOR_MASS: { canRead: false, canCreate: false, canUpdate: false, canDelete: false },
     },
   },
+  {
+    id: 24,
+    groupNm: "프로젝트",
+    screenId: "C011000",
+    screenName: "알람로그",
+    url: "/portal/project/notification-log",
+    permissions: {
+      ADMIN: { canRead: true, canCreate: false, canUpdate: false, canDelete: false },
+      MPSI: { canRead: false, canCreate: false, canUpdate: false, canDelete: false },
+      VENDOR_MOLD: { canRead: false, canCreate: false, canUpdate: false, canDelete: false },
+      VENDOR_MASS: { canRead: false, canCreate: false, canUpdate: false, canDelete: false },
+    },
+  },
 ];
 
 const ROLES_STORAGE_KEY = "mpsi_system_roles_v2";
@@ -385,11 +398,16 @@ export function getStoredMenuPermissions(): MenuPermissionItem[] {
       return INITIAL_MENU_PERMISSIONS;
     }
 
+    // 이전 기초정보 경로로 캐시된 알림로그 항목 정리
+    const cleaned = parsed.filter(
+      (m) => m.screenId !== "C870000" && m.url !== "/portal/basic-info/notification-log"
+    );
+
     // 코드(INITIAL_MENU_PERMISSIONS)에 새로 추가된 메뉴가 기존 localStorage에 없으면 자동 병합
-    const existingScreenIds = new Set(parsed.map((m) => m.screenId));
-    const existingUrls = new Set(parsed.map((m) => m.url));
-    const existingIds = new Set(parsed.map((m) => m.id));
-    let nextId = parsed.reduce((max, m) => Math.max(max, m.id || 0), 0) + 1;
+    const existingScreenIds = new Set(cleaned.map((m) => m.screenId));
+    const existingUrls = new Set(cleaned.map((m) => m.url));
+    const existingIds = new Set(cleaned.map((m) => m.id));
+    let nextId = cleaned.reduce((max, m) => Math.max(max, m.id || 0), 0) + 1;
 
     const missing = INITIAL_MENU_PERMISSIONS.filter(
       (initItem) => !existingScreenIds.has(initItem.screenId) && !existingUrls.has(initItem.url)
@@ -403,13 +421,13 @@ export function getStoredMenuPermissions(): MenuPermissionItem[] {
       return { ...initItem, id: uniqueId };
     });
 
-    if (missing.length > 0) {
-      const merged = [...parsed, ...missing];
+    if (missing.length > 0 || cleaned.length !== parsed.length) {
+      const merged = [...cleaned, ...missing];
       localStorage.setItem(PERMS_STORAGE_KEY, JSON.stringify(merged));
       return merged;
     }
 
-    return parsed;
+    return cleaned;
   } catch {
     return INITIAL_MENU_PERMISSIONS;
   }
