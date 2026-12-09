@@ -172,7 +172,7 @@ export function AppSidebar() {
     if (url.startsWith("/portal/vendor-portal/mold/") && role !== "VENDOR_MOLD") return false;
     if (url.startsWith("/portal/vendor-portal/mass/") && role !== "VENDOR_MASS") return false;
 
-    // 3. 권한 관리 매트릭스(permission-store) 검사
+    // 3. 권한 관리 매트릭스(permission-store, DB 동기화) 검사
     const perms =
       menuPermissions && menuPermissions.length > 0 ? menuPermissions : getStoredMenuPermissions();
 
@@ -237,9 +237,39 @@ export function AppSidebar() {
 
     for (const m of masterMenus) {
       const menuRoles: RoleType[] = m.roles || ["ADMIN"];
+      // 최고관리자(ADMIN) 로그인 시 외주 협력사 전용 포털(협력사 - 금형, 협력사 - 양산) 메뉴 숨김 처리
+      if (effectiveRole === "ADMIN") {
+        const isVendorPortalGroup =
+          (m.groupTitle || "") === "외주 협력사 전용 포털" ||
+          m.id === "vendor-mold" ||
+          m.id === "vendor-mass" ||
+          (m.baseUrl || "").startsWith("/portal/vendor-portal/") ||
+          (m.url || "").startsWith("/portal/vendor-portal/");
+        if (isVendorPortalGroup) continue;
+      }
+
+      // 금형 협력사(우성정공 등 VENDOR_MOLD)는 양산처(MPSI/뉴몰드) 전용 PM(예방보전) 메뉴 및 MPSI 메인 메뉴 노출 차단
+      if (effectiveRole === "VENDOR_MOLD") {
+        const isMpsiMainGroup = (m.groupTitle || "") === "MPSI 메인 공정 메뉴";
+        const isPmMenu =
+          (m.title || "").includes("PM") ||
+          (m.title || "").includes("예방보전") ||
+          (m.url || "").includes("pm") ||
+          (m.url || "").includes("revision");
+        if (isMpsiMainGroup || isPmMenu) continue;
+      }
+
       const allowedSubmenus = (m.submenus || []).filter((sub) => {
         const subRoles: RoleType[] = sub.roles || menuRoles;
         if (effectiveRole === "ADMIN") return true;
+        if (
+          effectiveRole === "VENDOR_MOLD" &&
+          ((sub.title || "").includes("PM") ||
+            (sub.title || "").includes("예방보전") ||
+            (sub.url || "").includes("revision"))
+        ) {
+          return false;
+        }
         return subRoles.includes(effectiveRole) && isMenuAllowed(sub.url, subRoles);
       });
 
