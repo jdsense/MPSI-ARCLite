@@ -832,7 +832,7 @@ export default function MoldManufacturePage() {
                   <div><span className="text-zinc-500">캐비티/재질:</span> <b className="text-zinc-700 dark:text-zinc-300 ml-1">{curProject.cavity} / {curProject.material}</b></div>
                   <div><span className="text-zinc-500">현재 육성차수:</span> <b className="font-mono text-zinc-800 font-bold ml-1">{curProject.trialDegree}</b></div>
                   <div><span className="text-zinc-500">목표 T1 일정:</span> <b className="font-mono text-zinc-700 ml-1">{curProject.targetT1Date}</b></div>
-                  <div><span className="text-zinc-500">목표 양산납품:</span> <b className="font-mono text-amber-600 ml-1">{curProject.targetMassDate}</b></div>
+                  <div><span className="text-zinc-500">목표 양산승인(PPAP):</span> <b className="font-mono text-amber-600 ml-1">{curProject.targetMassDate}</b></div>
                 </div>
 
                 {/* 13단계 개별 카드 타임라인 그리드 */}

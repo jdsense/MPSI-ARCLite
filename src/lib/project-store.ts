@@ -202,18 +202,17 @@ export const PROCESS_13_STEPS: StepDefinition[] = [
   },
   {
     step: 13,
-    name: "양산 승인/납품시작",
+    name: "양산 PPAP 승인",
     bullets: [
-      "고객사 양산승인서 승인 후 {massVendor} 납품시작",
-      "양산 납품 관리는 SCM발주메뉴 관리",
-      "SCM개발은 PM, 설변, 양산대기",
+      "고객사 양산승인서(PPAP) 최종 승인 완료",
+      "양산 승인 완료 후 {massVendor} 양산 이관 및 PM/설변 관리",
     ],
     actorRole: "MASS_AND_MPSI",
     actorDefault: "뉴몰드 및 MPSI",
-    desc: "고객사 승인 후 양산 납품 개시 (납품관리는 SCM발주메뉴, 개발은 PM/설변/대기 관리)",
+    desc: "고객사 양산승인서(PPAP) 최종 승인 완료 (이후 개발은 PM/설변 관리)",
     stageGroup: "사출양산",
-    url: "/portal/mass-prod/delivery",
-    menuTitle: "양산외주 > 양산납품 및 설비관제",
+    url: "/portal/mass-prod/ppap",
+    menuTitle: "양산외주 > 양산승인 (PPAP)",
   },
 ];
 

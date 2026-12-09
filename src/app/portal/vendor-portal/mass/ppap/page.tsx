@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { DateRangeFilter, isWithinDateRange, DatePresetType } from "@/components/common/date-range-filter";
 import { useAuthRole } from "@/lib/role-store";
 import { sendAppNotification } from "@/lib/notification-store";
+import { isMatchingMassVendor } from "@/lib/mass-quotation-store";
 import { 
   useMassPpapStore, 
   PPAPApprovalItem, 
@@ -128,12 +129,9 @@ export default function VendorMassPpapPage() {
     }
   };
 
-  // 외주처에 배정된 실제 프로젝트 목록 필터링 (더미 배제)
-  const isMatchingVendor = (itemVendor: string, targetVendor: string) => {
-    if (!itemVendor || !targetVendor) return false;
-    const cleanItem = itemVendor.replace(/[\(\)\s]/g, "");
-    const cleanTarget = targetVendor.replace(/[\(\)\s]/g, "");
-    return cleanItem.includes(cleanTarget) || cleanTarget.includes(cleanItem);
+  // 외주처에 배정된 실제 프로젝트 목록 필터링 (공용 정규화 매칭: (주)/사출양산 등 표기 변형 대응)
+  const isMatchingVendor = (itemVendor?: string, targetVendor?: string) => {
+    return isMatchingMassVendor(itemVendor, targetVendor);
   };
 
   const vendorItems = items.filter((item) => {

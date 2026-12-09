@@ -62,7 +62,7 @@ const PROCESS_STEPS = [
   { step: 10, name: "금형승인/이관" },
   { step: 11, name: "양산승인사출" },
   { step: 12, name: "양산/OQC검증" },
-  { step: 13, name: "양산승인/납품" },
+  { step: 13, name: "양산 PPAP 승인" },
 ];
 
 // 초기 샘플 데이터

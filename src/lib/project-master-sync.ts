@@ -102,6 +102,9 @@ export async function syncDownstreamToProjectMaster(
         : currentStage;
       if (nextStep > 0) {
         noteObj.currentStep = nextStep;
+        if (nextStep > currentStage) {
+          noteObj.stepNameCustom = '';
+        }
       }
 
       const expectedStart = isValidDateStr(noteObj.kickoffDate) ? new Date(noteObj.kickoffDate) : null;

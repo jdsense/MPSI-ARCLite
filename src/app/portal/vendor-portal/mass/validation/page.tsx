@@ -23,6 +23,7 @@ import {
 } from "@/lib/project-store";
 import { useAuthRole } from "@/lib/role-store";
 import { sendAppNotification } from "@/lib/notification-store";
+import { isMatchingMassVendor } from "@/lib/mass-quotation-store";
 import { 
   useMassValidationStore, 
   MassValidationProject, 
@@ -210,13 +211,10 @@ export default function VendorMassValidationPage() {
     }
   };
 
-  // 외주사 전용 프로젝트 필터링
+  // 외주사 전용 프로젝트 필터링 (자사 배정 프로젝트만 정규화 매칭 및 보안 격리)
   const vendorProjects = projects.filter((item) => {
-    if (item.projectNo.startsWith("Q") && !item.projectNo.startsWith("Q26")) return false;
-    const isMatched = item.massVendor.includes(currentVendor) || 
-                      currentVendor.includes(item.massVendor) ||
-                      item.massVendor.includes("뉴몰드");
-    return isMatched;
+    if (!item.projectNo || item.projectNo.startsWith("Q")) return false;
+    return isMatchingMassVendor(item.massVendor, currentVendor);
   });
 
   // 검색 필터 적용

@@ -183,13 +183,13 @@ export const INITIAL_MENU_PERMISSIONS: MenuPermissionItem[] = [
     id: 111,
     groupNm: "사출양산",
     screenId: "C340000",
-    screenName: "4. 설변 PM관리 (자체)",
+    screenName: "4. 설변 PM관리 (자체/외주)",
     url: "/portal/mass-prod/revision",
     permissions: {
       ADMIN: { canRead: true, canCreate: true, canUpdate: true, canDelete: true },
       MPSI: { canRead: true, canCreate: true, canUpdate: true, canDelete: true },
       VENDOR_MOLD: { canRead: false, canCreate: false, canUpdate: false, canDelete: false },
-      VENDOR_MASS: { canRead: false, canCreate: false, canUpdate: false, canDelete: false },
+      VENDOR_MASS: { canRead: true, canCreate: true, canUpdate: true, canDelete: false },
     },
   },
   {
@@ -363,16 +363,50 @@ export const INITIAL_MENU_PERMISSIONS: MenuPermissionItem[] = [
   },
 ];
 
-const ROLES_STORAGE_KEY = "mpsi_system_roles_v2";
-const PERMS_STORAGE_KEY = "mpsi_menu_permissions_v2";
+const ROLES_STORAGE_KEY = "mpsi_system_roles_v3";
+const PERMS_STORAGE_KEY = "mpsi_menu_permissions_v3";
 const CHANGE_EVENT = "mpsi_permissions_changed";
+
+function mergeWithInitialMenuPermissions(list: MenuPermissionItem[]): {
+  merged: MenuPermissionItem[];
+  changed: boolean;
+} {
+  // 이전 기초정보 경로로 캐시된 알림로그 항목 정리
+  const cleaned = list.filter(
+    (m) => m.screenId !== "C870000" && m.url !== "/portal/basic-info/notification-log"
+  );
+
+  // 코드(INITIAL_MENU_PERMISSIONS)에 새로 추가된 메뉴가 없으면 자동 병합
+  const existingScreenIds = new Set(cleaned.map((m) => m.screenId));
+  const existingUrls = new Set(cleaned.map((m) => m.url));
+  const existingIds = new Set(cleaned.map((m) => m.id));
+  let nextId = cleaned.reduce((max, m) => Math.max(max, m.id || 0), 0) + 1;
+
+  const missing = INITIAL_MENU_PERMISSIONS.filter(
+    (initItem) => !existingScreenIds.has(initItem.screenId) && !existingUrls.has(initItem.url)
+  ).map((initItem) => {
+    if (!existingIds.has(initItem.id)) {
+      existingIds.add(initItem.id);
+      return initItem;
+    }
+    const uniqueId = nextId++;
+    existingIds.add(uniqueId);
+    return { ...initItem, id: uniqueId };
+  });
+
+  if (missing.length > 0 || cleaned.length !== list.length) {
+    return { merged: [...cleaned, ...missing], changed: true };
+  }
+  return { merged: cleaned, changed: false };
+}
 
 export function getStoredRoles(): RoleItem[] {
   if (typeof window === "undefined") return INITIAL_ROLES;
   try {
     const raw = localStorage.getItem(ROLES_STORAGE_KEY);
     if (!raw) return INITIAL_ROLES;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_ROLES;
   } catch {
     return INITIAL_ROLES;
   }
@@ -397,37 +431,11 @@ export function getStoredMenuPermissions(): MenuPermissionItem[] {
     if (!Array.isArray(parsed) || parsed.length === 0) {
       return INITIAL_MENU_PERMISSIONS;
     }
-
-    // 이전 기초정보 경로로 캐시된 알림로그 항목 정리
-    const cleaned = parsed.filter(
-      (m) => m.screenId !== "C870000" && m.url !== "/portal/basic-info/notification-log"
-    );
-
-    // 코드(INITIAL_MENU_PERMISSIONS)에 새로 추가된 메뉴가 기존 localStorage에 없으면 자동 병합
-    const existingScreenIds = new Set(cleaned.map((m) => m.screenId));
-    const existingUrls = new Set(cleaned.map((m) => m.url));
-    const existingIds = new Set(cleaned.map((m) => m.id));
-    let nextId = cleaned.reduce((max, m) => Math.max(max, m.id || 0), 0) + 1;
-
-    const missing = INITIAL_MENU_PERMISSIONS.filter(
-      (initItem) => !existingScreenIds.has(initItem.screenId) && !existingUrls.has(initItem.url)
-    ).map((initItem) => {
-      if (!existingIds.has(initItem.id)) {
-        existingIds.add(initItem.id);
-        return initItem;
-      }
-      const uniqueId = nextId++;
-      existingIds.add(uniqueId);
-      return { ...initItem, id: uniqueId };
-    });
-
-    if (missing.length > 0 || cleaned.length !== parsed.length) {
-      const merged = [...cleaned, ...missing];
+    const { merged, changed } = mergeWithInitialMenuPermissions(parsed);
+    if (changed) {
       localStorage.setItem(PERMS_STORAGE_KEY, JSON.stringify(merged));
-      return merged;
     }
-
-    return cleaned;
+    return merged;
   } catch {
     return INITIAL_MENU_PERMISSIONS;
   }
@@ -443,27 +451,108 @@ export function saveStoredMenuPermissions(perms: MenuPermissionItem[]): void {
   }
 }
 
+// PostgreSQL DB 저장 헬퍼
+export async function persistPermissionsToDB(payload: {
+  roles?: RoleItem[];
+  menuPermissions?: MenuPermissionItem[];
+}): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  try {
+    const res = await fetch("/api/v1/admin/permissions", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json();
+    return Boolean(res.ok && json.success);
+  } catch (err) {
+    console.error("[PermissionStore] DB Save Error:", err);
+    return false;
+  }
+}
+
+// PostgreSQL DB 조회 및 동기화 (중복 요청 방지)
+let inflightSyncPromise: Promise<void> | null = null;
+let hasSyncedFromDBOnce = false;
+
+export async function syncPermissionsFromDB(force = false): Promise<void> {
+  if (typeof window === "undefined") return;
+  if (!force && hasSyncedFromDBOnce) return;
+  if (inflightSyncPromise) return inflightSyncPromise;
+
+  inflightSyncPromise = (async () => {
+    try {
+      const res = await fetch(`/api/v1/admin/permissions?t=${Date.now()}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (!json?.success || !json.data) return;
+
+      const dbRoles: RoleItem[] | null = Array.isArray(json.data.roles) && json.data.roles.length > 0
+        ? json.data.roles
+        : null;
+      const dbPermsRaw: MenuPermissionItem[] | null =
+        Array.isArray(json.data.menuPermissions) && json.data.menuPermissions.length > 0
+          ? json.data.menuPermissions
+          : null;
+
+      let needSeedToDB = false;
+      const finalRoles = dbRoles || INITIAL_ROLES;
+      if (!dbRoles) needSeedToDB = true;
+
+      let finalPerms = INITIAL_MENU_PERMISSIONS;
+      if (dbPermsRaw) {
+        const { merged, changed } = mergeWithInitialMenuPermissions(dbPermsRaw);
+        finalPerms = merged;
+        if (changed) needSeedToDB = true;
+      } else {
+        needSeedToDB = true;
+      }
+
+      localStorage.setItem(ROLES_STORAGE_KEY, JSON.stringify(finalRoles));
+      localStorage.setItem(PERMS_STORAGE_KEY, JSON.stringify(finalPerms));
+      hasSyncedFromDBOnce = true;
+      window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
+
+      // DB가 최초 비어 있거나 신규 메뉴가 병합된 경우 DB에도 초기값 영구 보관
+      if (needSeedToDB) {
+        await persistPermissionsToDB({ roles: finalRoles, menuPermissions: finalPerms });
+      }
+    } catch (err) {
+      console.warn("[PermissionStore] DB Sync Warning:", err);
+    } finally {
+      inflightSyncPromise = null;
+    }
+  })();
+
+  return inflightSyncPromise;
+}
+
 export function usePermissionStore() {
-  const [roles, setRoles] = useState<RoleItem[]>(getStoredRoles);
-  const [menuPermissions, setMenuPermissions] = useState<MenuPermissionItem[]>(getStoredMenuPermissions);
+  const [roles, setRoles] = useState<RoleItem[]>(INITIAL_ROLES);
+  const [menuPermissions, setMenuPermissions] = useState<MenuPermissionItem[]>(INITIAL_MENU_PERMISSIONS);
+  const [isSyncing, setIsSyncing] = useState(false);
 
   useEffect(() => {
-    const sync = () => {
+    const syncLocal = () => {
       setRoles(getStoredRoles());
       setMenuPermissions(getStoredMenuPermissions());
     };
-    // 1. 브라우저 마운트 시 즉시 로컬 스토리지 최신 설정값 동기화
-    sync();
+
+    // 1. 로컬 캐시 즉시 반영 후 PostgreSQL DB 최신 데이터 비동기 동기화
+    syncLocal();
+    syncPermissionsFromDB(false);
 
     // 2. 권한 변경 이벤트, 스토리지 이벤트, 역할 전환 이벤트 수신
-    window.addEventListener(CHANGE_EVENT, sync);
-    window.addEventListener("storage", sync);
-    window.addEventListener("mpsi_auth_role_change", sync);
+    window.addEventListener(CHANGE_EVENT, syncLocal);
+    window.addEventListener("storage", syncLocal);
+    window.addEventListener("mpsi_auth_role_change", syncLocal);
 
     return () => {
-      window.removeEventListener(CHANGE_EVENT, sync);
-      window.removeEventListener("storage", sync);
-      window.removeEventListener("mpsi_auth_role_change", sync);
+      window.removeEventListener(CHANGE_EVENT, syncLocal);
+      window.removeEventListener("storage", syncLocal);
+      window.removeEventListener("mpsi_auth_role_change", syncLocal);
     };
   }, []);
 
@@ -494,6 +583,7 @@ export function usePermissionStore() {
     });
     setMenuPermissions(updated);
     saveStoredMenuPermissions(updated);
+    persistPermissionsToDB({ menuPermissions: updated });
   };
 
   const setAllPermissionsForRole = (roleId: string, allow: boolean) => {
@@ -511,6 +601,7 @@ export function usePermissionStore() {
     }));
     setMenuPermissions(updated);
     saveStoredMenuPermissions(updated);
+    persistPermissionsToDB({ menuPermissions: updated });
   };
 
   const toggleColumnForRole = (roleId: string, flag: keyof PermissionFlags, value: boolean) => {
@@ -534,24 +625,28 @@ export function usePermissionStore() {
     });
     setMenuPermissions(updated);
     saveStoredMenuPermissions(updated);
+    persistPermissionsToDB({ menuPermissions: updated });
   };
 
   const addRole = (newRole: RoleItem) => {
     const nextRoles = [...roles, newRole];
     setRoles(nextRoles);
     saveStoredRoles(nextRoles);
+    persistPermissionsToDB({ roles: nextRoles });
   };
 
   const updateRole = (roleId: string, updates: Partial<RoleItem>) => {
     const nextRoles = roles.map((r) => (r.id === roleId ? { ...r, ...updates } : r));
     setRoles(nextRoles);
     saveStoredRoles(nextRoles);
+    persistPermissionsToDB({ roles: nextRoles });
   };
 
   const deleteRole = (roleId: string) => {
     const nextRoles = roles.filter((r) => r.id !== roleId);
     setRoles(nextRoles);
     saveStoredRoles(nextRoles);
+    persistPermissionsToDB({ roles: nextRoles });
   };
 
   const addCustomMenu = (newItem: Omit<MenuPermissionItem, "id">) => {
@@ -559,17 +654,48 @@ export function usePermissionStore() {
     const next = [...menuPermissions, { ...newItem, id }];
     setMenuPermissions(next);
     saveStoredMenuPermissions(next);
+    persistPermissionsToDB({ menuPermissions: next });
   };
 
   const deleteMenu = (id: number) => {
     const next = menuPermissions.filter((m) => m.id !== id);
     setMenuPermissions(next);
     saveStoredMenuPermissions(next);
+    persistPermissionsToDB({ menuPermissions: next });
+  };
+
+  const deleteMenus = (ids: number[]) => {
+    const idSet = new Set(ids);
+    const next = menuPermissions.filter((m) => !idSet.has(m.id));
+    setMenuPermissions(next);
+    saveStoredMenuPermissions(next);
+    persistPermissionsToDB({ menuPermissions: next });
+  };
+
+  const saveAllToDB = async (): Promise<boolean> => {
+    setIsSyncing(true);
+    try {
+      saveStoredRoles(roles);
+      saveStoredMenuPermissions(menuPermissions);
+      return await persistPermissionsToDB({ roles, menuPermissions });
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const reloadFromDB = async (): Promise<void> => {
+    setIsSyncing(true);
+    try {
+      await syncPermissionsFromDB(true);
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
   return {
     roles,
     menuPermissions,
+    isSyncing,
     updateRoleFlag,
     setAllPermissionsForRole,
     toggleColumnForRole,
@@ -578,8 +704,17 @@ export function usePermissionStore() {
     deleteRole,
     addCustomMenu,
     deleteMenu,
-    saveRoles: () => saveStoredRoles(roles),
-    savePermissions: () => saveStoredMenuPermissions(menuPermissions),
+    deleteMenus,
+    saveRoles: () => {
+      saveStoredRoles(roles);
+      persistPermissionsToDB({ roles });
+    },
+    savePermissions: () => {
+      saveStoredMenuPermissions(menuPermissions);
+      persistPermissionsToDB({ menuPermissions });
+    },
+    saveAllToDB,
+    reloadFromDB,
   };
 }
 

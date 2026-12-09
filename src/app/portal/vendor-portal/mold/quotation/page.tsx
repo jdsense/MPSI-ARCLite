@@ -90,14 +90,14 @@ export default function VendorMoldQuotationPage() {
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   };
 
-  // 프로젝트 관리번호 및 견적 관리번호 포맷 헬퍼 (요청 1-1, 1-2, 3-1)
+  // 프로젝트 관리번호 및 견적 관리번호 포맷 헬퍼 (사전 검토 Q번호는 승격 전 그대로 유지)
   const getProjectNoDisplay = (item: MoldDevEstimateItem) => {
-    const raw = item.officialProjectNo || item.projectNo;
-    if (raw && raw.toUpperCase().startsWith("M")) return raw;
-    if (raw && raw.toUpperCase().startsWith("Q")) {
-      return raw.toUpperCase().replace(/^Q/, "MI").replace(/-0?(\d+)/, "P$1");
+    const raw = (item.officialProjectNo || item.projectNo || "").trim();
+    if (!raw) return "-";
+    if (raw.toUpperCase().startsWith("M") || raw.toUpperCase().startsWith("Q")) {
+      return raw;
     }
-    return raw ? `MI${raw}` : "MI26001P0";
+    return `MI${raw}`;
   };
 
   const getQuoteNoDisplay = (item: MoldDevEstimateItem) => {

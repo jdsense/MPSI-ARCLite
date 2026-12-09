@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { syncDownstreamToProjectMaster } from "@/lib/project-master-sync";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 // 5대 필수 서류 기본 템플릿 (서버용)
 export function createServerDefaultFinalDocs() {
   return [

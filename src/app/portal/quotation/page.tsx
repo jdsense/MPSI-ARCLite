@@ -10,17 +10,20 @@ import {
   Calendar, Package, Sparkles,
   ArrowRight, ArrowUpRight, Check, User, Clock,
   DollarSign, FileText, Phone, Mail, Edit3, MessageSquare,
-  Layers, ExternalLink
+  Layers, ExternalLink, Wrench, Factory, ClipboardCheck
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CurrencyInput } from "@/components/ui/currency-input";
 import { DateRangeFilter, isWithinDateRange, DatePresetType } from "@/components/common/date-range-filter";
 import { useProjectMaster, deriveQuoteNoFromProjectNo } from "@/lib/project-store";
+import { MOLD_VENDOR_LIST, MASS_VENDOR_LIST } from "@/lib/role-store";
+import { sendAppNotification } from "@/lib/notification-store";
 
 // 1. 원청사 견적 진행 상태
 export type PrimeQuotationStatus = 
   | "견적요청접수"
+  | "외주사전검토중"
   | "견적서작성중"
   | "고객사제출완료"
   | "원청사협의중"
@@ -28,6 +31,30 @@ export type PrimeQuotationStatus =
   | "수주확정"
   | "프로젝트 승격"
   | "실주/미체결";
+
+// 1-2. 외주 사전 견적 검토 (우성/뉴몰드 선의뢰 -> 원청사 제출 -> 수주 후 외주 결정) 정보
+export interface PreOutsourceReviewSpecFile {
+  id: string;
+  fileName: string;
+  fileSize: string;
+  uploadedAt: string;
+  fileUrl?: string;
+  downloadUrl?: string;
+}
+
+export interface PreOutsourceReviewInfo {
+  moldVendors: string[];                      // 사전 검토 의뢰 금형 외주처 (예: ["우성정공(주)"])
+  massVendors: string[];                      // 사전 검토 의뢰 양산 외주처 (예: ["(주)뉴몰드"])
+  moldEstimateNo?: string;                    // 연동된 MpsiMoldQuotation QuotationID
+  massEstimateNo?: string;                    // 연동된 MpsiMassQuotation MassQuotationID
+  requestedAt: string;                        // 사전 검토 의뢰일
+  reviewMemo?: string;                        // 외주처 전달 기술/검토 요청사항
+  specFiles?: PreOutsourceReviewSpecFile[];   // 사전 검토용 기술/도면 첨부파일
+  decidedMoldVendor?: string;                 // 수주 후 최종 결정된 금형 외주처
+  decidedMassVendor?: string;                 // 수주 후 최종 결정된 양산 외주처
+  decidedAt?: string;                         // 외주 결정 일시
+  decisionStatus?: "검토의뢰중" | "고객사검토중" | "외주결정완료";
+}
 
 // 2. 패밀리 금형(Family Mold, LH/RH) 등 복수 부품 단가 인터페이스
 export interface QuotationPartPriceItem {
@@ -100,6 +127,8 @@ export interface PrimeQuotationItem {
   mpsiAuthor: string;         // MPSI 영업/견적 담당자
   notes: string;              // 특약조건 및 특이사항 요약
   memos: QuotationMemoItem[]; // 협의 및 검토 메모 이력
+  reviewMode?: "DIRECT" | "PRE_OUTSOURCE_REVIEW"; // 직접 등록 vs 외주 사전검토 후 견적등록
+  preReviewInfo?: PreOutsourceReviewInfo;         // 외주 사전검토 및 수주 후 외주 결정 정보
 }
 
 // 원청사(고객사) 표준 선택지
@@ -596,7 +625,7 @@ export default function QuotationPage() {
   // 마운트 시 PostgreSQL DB 데이터 실시간 동기화
   useEffect(() => {
     let isMounted = true;
-    fetch("/api/v1/prime-quotations")
+    fetch(`/api/v1/prime-quotations?t=${Date.now()}`, { cache: "no-store" })
       .then((res) => res.json())
       .then((json) => {
         if (isMounted && json.success && Array.isArray(json.data)) {
@@ -636,11 +665,55 @@ export default function QuotationPage() {
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
 
-  // 기초정보 품목 연동 상태 및 자동 로드
+  // [신설] 견적 검토후 견적등록 모달 상태 (우성/뉴몰드 사전 의뢰 -> 고객사 제출 -> 수주 후 외주 결정)
+  const [isPreReviewModalOpen, setIsPreReviewModalOpen] = useState(false);
+  const [isSubmittingPreReview, setIsSubmittingPreReview] = useState(false);
+  const [isUploadingPreReviewFiles, setIsUploadingPreReviewFiles] = useState(false);
+  const preReviewFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [preReviewForm, setPreReviewForm] = useState({
+    quotationNo: "Q26001-01",
+    customerName: CUSTOMER_OPTIONS[0],
+    customerDept: "바디의장개발팀",
+    customerManager: "",
+    customerContact: "",
+    customerEmail: "",
+    projectName: "",
+    productName: "",
+    productionVolume: "연간 100,000대",
+    submissionDeadline: "",
+    moldVendors: ["우성정공(주)"] as string[],
+    massVendors: ["(주)뉴몰드"] as string[],
+    cavity: "",
+    resin: "",
+    targetT1Date: "",
+    reviewMemo: "",
+    specFiles: [] as PreOutsourceReviewSpecFile[],
+    mpsiAuthor: "MPSI 영업팀",
+  });
+
+  // [신설] 상세 모달 내 연동된 외주 사전검토 견적(우성/뉴몰드) 실시간 DB 조회 및 외주 결정 상태
+  const [linkedMoldQuote, setLinkedMoldQuote] = useState<any | null>(null);
+  const [linkedMassQuote, setLinkedMassQuote] = useState<any | null>(null);
+  const [isLoadingLinkedQuotes, setIsLoadingLinkedQuotes] = useState(false);
+  const [editMoldEstimateWon, setEditMoldEstimateWon] = useState<number>(0);
+  const [editPartUnitPriceWon, setEditPartUnitPriceWon] = useState<number>(0);
+  const [isSavingPriceEdit, setIsSavingPriceEdit] = useState(false);
+  const [decisionMoldVendor, setDecisionMoldVendor] = useState<string>("");
+  const [decisionMassVendor, setDecisionMassVendor] = useState<string>("");
+  const [isSavingDecision, setIsSavingDecision] = useState(false);
+
+  // [신설] 상세 모달 내 패밀리 금형 및 사출 부품별 개별 단가 수정 상태 (DB 연동)
+  const [isEditingPricing, setIsEditingPricing] = useState(false);
+  const [editPricingMoldWon, setEditPricingMoldWon] = useState<number>(0);
+  const [editPricingUnitWon, setEditPricingUnitWon] = useState<number>(0);
+  const [editPricingParts, setEditPricingParts] = useState<QuotationPartPriceItem[]>([]);
+  const [isSavingDetailPricing, setIsSavingDetailPricing] = useState(false);
+
+  // 기초정보 품목 연동 상태 및 실시간 재조회
   const [registeredProducts, setRegisteredProducts] = useState<RegisteredProductOption[]>(DEFAULT_PRODUCT_OPTIONS);
 
-  useEffect(() => {
-    fetch("/api/v1/basic-info/items")
+  const reloadRegisteredProducts = React.useCallback(() => {
+    fetch(`/api/v1/basic-info/items?t=${Date.now()}`, { cache: "no-store" })
       .then((res) => res.json())
       .then((json) => {
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
@@ -661,6 +734,10 @@ export default function QuotationPage() {
       })
       .catch((err) => console.warn("[Quotation] Failed to load basic-info items:", err));
   }, []);
+
+  useEffect(() => {
+    reloadRegisteredProducts();
+  }, [reloadRegisteredProducts]);
 
   // 견적 등록 모달에서 제품 선택 시 사양/품번/차종 자동 연동
   const handleSelectProduct = (pName: string) => {
@@ -749,6 +826,7 @@ export default function QuotationPage() {
 
   // 신규 원청사 견적 등록 모달 열기 (기존 견적 및 프로젝트 번호와 중복되지 않도록 다음 Q 번호 자동 채번)
   const handleOpenNewModal = () => {
+    reloadRegisteredProducts();
     const nextQ = generateNextQuotationNo(data, projects);
     setNewForm({
       customerName: CUSTOMER_OPTIONS[0],
@@ -774,6 +852,699 @@ export default function QuotationPage() {
     });
     setSelectedProjectNo("");
     setIsNewModalOpen(true);
+  };
+
+  // [신설] 견적 검토후 견적등록 모달 열기 (우성/뉴몰드 사전 의뢰)
+  const handleOpenPreReviewModal = () => {
+    reloadRegisteredProducts();
+    const nextQ = generateNextQuotationNo(data, projects);
+    setPreReviewForm({
+      quotationNo: nextQ,
+      customerName: CUSTOMER_OPTIONS[0],
+      customerDept: "바디의장개발팀",
+      customerManager: "",
+      customerContact: "",
+      customerEmail: "",
+      projectName: "",
+      productName: "",
+      productionVolume: "연간 100,000대",
+      submissionDeadline: "",
+      moldVendors: ["우성정공(주)"],
+      massVendors: ["(주)뉴몰드"],
+      cavity: "",
+      resin: "",
+      targetT1Date: "",
+      reviewMemo: "",
+      specFiles: [],
+      mpsiAuthor: "MPSI 영업팀",
+    });
+    setIsPreReviewModalOpen(true);
+  };
+
+  // [신설] 사전 검토 의뢰용 기술자료/도면 서버 업로드
+  const handlePreReviewFilesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setIsUploadingPreReviewFiles(true);
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split("T")[0];
+    const uploaded: PreOutsourceReviewSpecFile[] = [];
+
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const sizeStr = (f.size / (1024 * 1024)).toFixed(2) + " MB";
+      const fileId = `spec-${Date.now()}-${i}`;
+      uploadedFileBlobMap.set(fileId, { blob: f, fileName: f.name });
+      const uploadRes = await uploadFileToServer(f);
+      uploaded.push({
+        id: fileId,
+        fileName: f.name,
+        fileSize: uploadRes.fileSize || sizeStr,
+        uploadedAt: today,
+        fileUrl: uploadRes.fileUrl,
+        downloadUrl: uploadRes.downloadUrl,
+      });
+    }
+
+    setPreReviewForm((prev) => ({
+      ...prev,
+      specFiles: [...prev.specFiles, ...uploaded],
+    }));
+    if (preReviewFileInputRef.current) {
+      preReviewFileInputRef.current.value = "";
+    }
+    setIsUploadingPreReviewFiles(false);
+  };
+
+  // [신설] 사전 검토 의뢰 대상 토글 (금형 / 양산)
+  const togglePreReviewVendor = (type: "mold" | "mass", vendorName: string) => {
+    setPreReviewForm((prev) => {
+      const key = type === "mold" ? "moldVendors" : "massVendors";
+      const current = prev[key];
+      const next = current.includes(vendorName)
+        ? current.filter((v) => v !== vendorName)
+        : [...current, vendorName];
+      return { ...prev, [key]: next };
+    });
+  };
+
+  // [신설] 견적 검토후 견적등록 저장 (MpsiPrimeQuotation + MpsiMoldQuotation + MpsiMassQuotation 실제 DB 연계)
+  const handleSavePreReviewQuotation = async () => {
+    const assignedQNo = preReviewForm.quotationNo.trim();
+    if (!assignedQNo) {
+      alert("견적번호를 입력해주세요. (예: Q26010-01)");
+      return;
+    }
+    if (!preReviewForm.customerName.trim() || !preReviewForm.productName.trim()) {
+      alert("원청사(고객사명)와 제품명을 모두 입력해주세요.");
+      return;
+    }
+    if (preReviewForm.moldVendors.length === 0 && preReviewForm.massVendors.length === 0) {
+      alert("사전 견적 검토를 의뢰할 외주처(금형 또는 양산)를 1곳 이상 선택해주세요.");
+      return;
+    }
+    const isDuplicate = data.some((q) => q.quotationNo?.toUpperCase() === assignedQNo.toUpperCase());
+    if (isDuplicate) {
+      alert(`이미 등록된 견적번호 [${assignedQNo}] 입니다.\n다른 견적번호를 입력해주세요.`);
+      return;
+    }
+
+    setIsSubmittingPreReview(true);
+    try {
+      const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split("T")[0];
+      const moldEstimateNo = preReviewForm.moldVendors.length > 0 ? `${assignedQNo}금형견적` : undefined;
+      const massEstimateNo = preReviewForm.massVendors.length > 0 ? `${assignedQNo}사출견적` : undefined;
+
+      const vendorSummaryText = [
+        preReviewForm.moldVendors.length > 0 ? `금형: ${preReviewForm.moldVendors.join(", ")}` : "",
+        preReviewForm.massVendors.length > 0 ? `양산: ${preReviewForm.massVendors.join(", ")}` : "",
+      ].filter(Boolean).join(" / ");
+
+      const preReviewInfo: PreOutsourceReviewInfo = {
+        moldVendors: preReviewForm.moldVendors,
+        massVendors: preReviewForm.massVendors,
+        moldEstimateNo,
+        massEstimateNo,
+        requestedAt: today,
+        reviewMemo: preReviewForm.reviewMemo.trim(),
+        specFiles: preReviewForm.specFiles,
+        decisionStatus: "검토의뢰중",
+      };
+
+      const isLH_RH =
+        preReviewForm.productName.toUpperCase().includes("LH") ||
+        preReviewForm.productName.toUpperCase().includes("RH") ||
+        preReviewForm.productName.includes("양측");
+      const baseProdName = preReviewForm.productName
+        .replace(/LH\/RH/i, "")
+        .replace(/LH/i, "")
+        .replace(/RH/i, "")
+        .trim();
+
+      const exactProd = registeredProducts.find(
+        (rp) => (rp.itemName || "").trim().toLowerCase() === preReviewForm.productName.trim().toLowerCase()
+      );
+      const matchedItemCode = exactProd?.itemCode || "";
+
+      const partPriceItems: QuotationPartPriceItem[] = isLH_RH
+        ? [
+            { id: `p-${Date.now()}-1`, side: "LH", partName: `${baseProdName} LH`.trim(), partNo: matchedItemCode, unitPriceWon: 0 },
+            { id: `p-${Date.now()}-2`, side: "RH", partName: `${baseProdName} RH`.trim(), partNo: matchedItemCode ? matchedItemCode.replace(/-LH$/i, "-RH") : "", unitPriceWon: 0 },
+          ]
+        : [
+            { id: `p-${Date.now()}-1`, side: "공용", partName: preReviewForm.productName.trim(), partNo: matchedItemCode, unitPriceWon: 0 },
+          ];
+
+      const newPrimeItem: PrimeQuotationItem = {
+        id: Date.now(),
+        quotationNo: assignedQNo,
+        customerName: preReviewForm.customerName.trim(),
+        customerDept: preReviewForm.customerDept.trim(),
+        customerManager: preReviewForm.customerManager.trim(),
+        customerContact: preReviewForm.customerContact.trim(),
+        customerEmail: preReviewForm.customerEmail.trim(),
+        projectNo: assignedQNo,
+        projectName: preReviewForm.projectName.trim() || assignedQNo,
+        productName: preReviewForm.productName.trim(),
+        productionVolume: preReviewForm.productionVolume.trim() || "연간 100,000대",
+        moldEstimateWon: 0,
+        partUnitPriceWon: 0,
+        partPriceItems,
+        totalEstimateWon: 0,
+        submissionDeadline: preReviewForm.submissionDeadline || today,
+        submittedDate: "",
+        quotationFiles: [],
+        status: "외주사전검토중",
+        mpsiAuthor: preReviewForm.mpsiAuthor || "MPSI 영업팀",
+        notes: `[사전 외주 견적 검토 의뢰] ${vendorSummaryText}${preReviewForm.reviewMemo.trim() ? ` | ${preReviewForm.reviewMemo.trim()}` : ""}`,
+        memos: [
+          {
+            id: `memo-pre-${Date.now()}`,
+            author: preReviewForm.mpsiAuthor || "MPSI 영업팀",
+            content: `[사전 견적 검토 의뢰 발행]\n의뢰 대상: ${vendorSummaryText}\n${preReviewForm.reviewMemo.trim() || "원청사 견적 제출 전 사전 견적 검토 요청"}`,
+            createdAt: today,
+          },
+        ],
+        reviewMode: "PRE_OUTSOURCE_REVIEW",
+        preReviewInfo,
+      };
+
+      // 1. PostgreSQL MpsiPrimeQuotation 저장
+      const primeRes = await fetch("/api/v1/prime-quotations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newPrimeItem),
+      });
+      const primeJson = await primeRes.json();
+      if (!primeRes.ok || !primeJson.success) {
+        throw new Error(primeJson.error || "원청사 견적 DB 저장 실패");
+      }
+      const savedPrimeItem: PrimeQuotationItem = {
+        ...newPrimeItem,
+        id: primeJson.data?.id || newPrimeItem.id,
+      };
+
+      // 2. 금형 외주처(우성정공 등) 선택 시 PostgreSQL MpsiMoldQuotation 자동 INSERT
+      if (preReviewForm.moldVendors.length > 0 && moldEstimateNo) {
+        const moldVendorLabel =
+          preReviewForm.moldVendors.length > 1
+            ? `${preReviewForm.moldVendors[0]} 외 ${preReviewForm.moldVendors.length - 1}개사`
+            : preReviewForm.moldVendors[0];
+
+        const moldSpecDocs = preReviewForm.specFiles.map((sf) => ({
+          id: sf.id,
+          category: "OTHER" as const,
+          categoryName: "사전검토 기술자료/도면",
+          fileName: sf.fileName,
+          fileSize: sf.fileSize,
+          uploadedAt: sf.uploadedAt,
+          author: preReviewForm.mpsiAuthor || "MPSI",
+          memo: preReviewForm.reviewMemo.trim() || "원청사 견적 제출 전 사전 금형 견적 검토 요청 자료",
+          version: 1,
+          fileUrl: sf.fileUrl,
+          downloadUrl: sf.downloadUrl,
+        }));
+
+        const moldPayload = {
+          estimateNo: moldEstimateNo,
+          projectNo: assignedQNo,
+          officialProjectNo: assignedQNo,
+          moldNo: `${assignedQNo.replace(/-[a-zA-Z0-9]+$/, "")}M`,
+          moldDegree: "M1",
+          changeType: "N001",
+          projectName: savedPrimeItem.projectName,
+          productName: savedPrimeItem.productName,
+          customerName: savedPrimeItem.customerName,
+          vendorName: moldVendorLabel,
+          assignedVendors: preReviewForm.moldVendors,
+          productionType: "OUTSOURCING",
+          cavity: preReviewForm.cavity.trim(),
+          resin: preReviewForm.resin.trim(),
+          targetT1Date: preReviewForm.targetT1Date || "",
+          targetMfgDays: 40,
+          quoteAmountWon: 0,
+          status: "견적요청",
+          requestDate: today,
+          notes: `[원청사 제출 전 사전 견적 검토] ${preReviewForm.reviewMemo.trim() || "원청사 수주 검토용 사전 금형 견적 회신 요청"}`,
+          specDocuments: moldSpecDocs,
+          vendorQuotes: [],
+          submissionHistory: [],
+          memos: [
+            {
+              id: `mm-${Date.now()}`,
+              author: "MPSI",
+              content: `[사전 견적 검토 요청] 원청사(${savedPrimeItem.customerName}) 견적 제출 전 사전 금형 견적 회신 요청드립니다. ${preReviewForm.reviewMemo.trim()}`,
+              createdAt: today,
+            },
+          ],
+        };
+
+        const moldRes = await fetch("/api/v1/mold-dev/quotations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(moldPayload),
+        });
+        if (!moldRes.ok) {
+          console.error("[PreReview] MoldQuotation DB save failed:", await moldRes.text());
+        } else {
+          await sendAppNotification({
+            menuName: "금형 견적 관리",
+            menuPath: "/portal/vendor-portal/mold/quotation",
+            senderCompany: "MPSI",
+            content: `[${assignedQNo}] ${savedPrimeItem.productName} 원청사 제출 전 사전 금형 견적 검토가 요청되었습니다. (${preReviewForm.moldVendors.join(", ")})`,
+            projectId: assignedQNo,
+            targetRole: "VENDOR_MOLD",
+          });
+        }
+      }
+
+      // 3. 양산 외주처((주)뉴몰드 등) 선택 시 PostgreSQL MpsiMassQuotation 자동 INSERT
+      if (preReviewForm.massVendors.length > 0 && massEstimateNo) {
+        const massVendorLabel =
+          preReviewForm.massVendors.length > 1
+            ? `${preReviewForm.massVendors[0]} 외 ${preReviewForm.massVendors.length - 1}개사`
+            : preReviewForm.massVendors[0];
+
+        const massPayload = {
+          estimateNo: massEstimateNo,
+          projectNo: assignedQNo,
+          projectName: savedPrimeItem.projectName,
+          productName: savedPrimeItem.productName,
+          customerName: savedPrimeItem.customerName,
+          vendorName: massVendorLabel,
+          assignedVendors: preReviewForm.massVendors,
+          productionType: "OUTSOURCING",
+          cavity: preReviewForm.cavity.trim() || "2 Cavity",
+          resinSpec: preReviewForm.resin.trim() || "",
+          annualVolume: savedPrimeItem.productionVolume,
+          finalUnitPrice: 0,
+          status: "견적요청",
+          requestDate: today,
+          notes: `[원청사 제출 전 사전 견적 검토] ${preReviewForm.reviewMemo.trim() || "원청사 수주 검토용 사전 양산 사출단가 회신 요청"}`,
+          vendorQuotes: [],
+          submissionHistory: [],
+          comments: [
+            {
+              id: `mc-${Date.now()}`,
+              author: "MPSI",
+              content: `[사전 견적 검토 요청] 원청사(${savedPrimeItem.customerName}) 견적 제출 전 사전 사출 단가 검토 회신 요청드립니다. ${preReviewForm.reviewMemo.trim()}`,
+              createdAt: today,
+            },
+          ],
+        };
+
+        const massRes = await fetch("/api/v1/mass-prod/quotations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(massPayload),
+        });
+        if (!massRes.ok) {
+          console.error("[PreReview] MassQuotation DB save failed:", await massRes.text());
+        } else {
+          await sendAppNotification({
+            menuName: "양산 견적 관리",
+            menuPath: "/portal/vendor-portal/mass/quotation",
+            senderCompany: "MPSI",
+            content: `[${assignedQNo}] ${savedPrimeItem.productName} 원청사 제출 전 사전 양산(사출) 견적 검토가 요청되었습니다. (${preReviewForm.massVendors.join(", ")})`,
+            projectId: assignedQNo,
+            targetRole: "VENDOR_MASS",
+          });
+        }
+      }
+
+      setData([savedPrimeItem, ...data]);
+      setIsPreReviewModalOpen(false);
+      alert(
+        `[${assignedQNo}] 사전 외주 견적 검토 의뢰 및 원청사 견적이 DB에 등록되었습니다.\n\n` +
+        `• 의뢰 대상: ${vendorSummaryText}\n` +
+        `• 협력사 포털(우성/뉴몰드)에 즉시 요청이 발행되었습니다.\n` +
+        `• 회신 완료 후 [상세/메모]에서 결과를 확인하여 원청사 제출 ➔ 수주 후 외주 결정을 진행할 수 있습니다.`
+      );
+    } catch (err: any) {
+      console.error("[PreReview Save Error]", err);
+      alert(`사전 견적 등록 중 오류가 발생했습니다: ${err?.message || err}`);
+    } finally {
+      setIsSubmittingPreReview(false);
+    }
+  };
+
+  // [신설] 상세 모달 열림 시 연동된 금형/양산 외주 견적 DB 실시간 조회
+  const fetchLinkedOutsourceQuotes = async (item: PrimeQuotationItem) => {
+    setIsLoadingLinkedQuotes(true);
+    setLinkedMoldQuote(null);
+    setLinkedMassQuote(null);
+    setEditMoldEstimateWon(item.moldEstimateWon || 0);
+    setEditPartUnitPriceWon(item.partUnitPriceWon || item.partPriceItems?.[0]?.unitPriceWon || 0);
+    setDecisionMoldVendor(item.preReviewInfo?.decidedMoldVendor || item.preReviewInfo?.moldVendors?.[0] || "");
+    setDecisionMassVendor(item.preReviewInfo?.decidedMassVendor || item.preReviewInfo?.massVendors?.[0] || "");
+
+    try {
+      const candidateIds = new Set<string>(
+        [item.quotationNo, item.projectNo, item.officialProjectNo].filter(Boolean) as string[]
+      );
+
+      // 1) 금형 외주 견적 DB 조회
+      if (item.preReviewInfo?.moldEstimateNo || (item.preReviewInfo?.moldVendors?.length || 0) > 0) {
+        const mRes = await fetch(`/api/v1/mold-dev/quotations?t=${Date.now()}`, { cache: "no-store" });
+        const mJson = await mRes.json();
+        if (mJson.success && Array.isArray(mJson.data)) {
+          const foundMold = mJson.data.find(
+            (m: any) =>
+              (item.preReviewInfo?.moldEstimateNo && m.estimateNo === item.preReviewInfo.moldEstimateNo) ||
+              candidateIds.has(m.projectNo) ||
+              candidateIds.has(m.officialProjectNo)
+          );
+          if (foundMold) {
+            setLinkedMoldQuote(foundMold);
+            if (!item.preReviewInfo?.decidedMoldVendor) {
+              const firstSubmitted = foundMold.vendorQuotes?.[0]?.vendorName;
+              if (firstSubmitted) setDecisionMoldVendor(firstSubmitted);
+            }
+          }
+        }
+      }
+
+      // 2) 양산 외주 견적 DB 조회
+      if (item.preReviewInfo?.massEstimateNo || (item.preReviewInfo?.massVendors?.length || 0) > 0) {
+        const msRes = await fetch(`/api/v1/mass-prod/quotations?t=${Date.now()}`, { cache: "no-store" });
+        const msJson = await msRes.json();
+        if (msJson.success && Array.isArray(msJson.data)) {
+          const foundMass = msJson.data.find(
+            (ms: any) =>
+              (item.preReviewInfo?.massEstimateNo && ms.estimateNo === item.preReviewInfo.massEstimateNo) ||
+              candidateIds.has(ms.projectNo)
+          );
+          if (foundMass) {
+            setLinkedMassQuote(foundMass);
+            if (!item.preReviewInfo?.decidedMassVendor) {
+              const firstSubmitted = foundMass.vendorQuotes?.[0]?.vendorName;
+              if (firstSubmitted) setDecisionMassVendor(firstSubmitted);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      console.error("[PrimeQuotation] Failed to fetch linked outsource quotes:", e);
+    } finally {
+      setIsLoadingLinkedQuotes(false);
+    }
+  };
+
+  useEffect(() => {
+    setIsEditingPricing(false);
+    if (isDetailModalOpen && selectedItem) {
+      setEditMoldEstimateWon(selectedItem.moldEstimateWon || 0);
+      setEditPartUnitPriceWon(selectedItem.partUnitPriceWon || selectedItem.partPriceItems?.[0]?.unitPriceWon || 0);
+      if (selectedItem.reviewMode === "PRE_OUTSOURCE_REVIEW" || selectedItem.preReviewInfo) {
+        fetchLinkedOutsourceQuotes(selectedItem);
+      } else {
+        setLinkedMoldQuote(null);
+        setLinkedMassQuote(null);
+      }
+    }
+  }, [isDetailModalOpen, selectedItem?.id]);
+
+  // [신설] 상세 모달 금형 견적가 / 패밀리 부품별 개별 단가 수정 시작
+  const handleStartEditDetailPricing = () => {
+    if (!selectedItem) return;
+    const normalizedParts: QuotationPartPriceItem[] =
+      selectedItem.partPriceItems && selectedItem.partPriceItems.length > 0
+        ? selectedItem.partPriceItems.map((p, idx) => ({
+            id: p.id || `edit-part-${Date.now()}-${idx}`,
+            side: (p.side || (p as any).type?.replace(/\s*\(.*\)/, "") || "공용") as QuotationPartPriceItem["side"],
+            partName: p.partName || (p as any).name || "",
+            partNo: p.partNo || "",
+            unitPriceWon: typeof p.unitPriceWon === "number" ? p.unitPriceWon : Number((p as any).price) || 0,
+          }))
+        : [
+            {
+              id: `edit-part-${Date.now()}-0`,
+              side: "공용",
+              partName: selectedItem.productName || "",
+              partNo: "",
+              unitPriceWon: selectedItem.partUnitPriceWon || 0,
+            },
+          ];
+
+    setEditPricingMoldWon(Number(selectedItem.moldEstimateWon || 0));
+    setEditPricingUnitWon(Number(selectedItem.partUnitPriceWon ?? normalizedParts[0]?.unitPriceWon ?? 0));
+    setEditPricingParts(normalizedParts);
+    setIsEditingPricing(true);
+  };
+
+  // [신설] 상세 모달 패밀리 부품 단가 행 추가/수정/삭제
+  const handleAddEditPartRow = () => {
+    const nextSide: QuotationPartPriceItem["side"] =
+      editPricingParts.length === 0 ? "LH" : editPricingParts.length === 1 ? "RH" : "공용";
+    setEditPricingParts((prev) => [
+      ...prev,
+      {
+        id: `edit-part-${Date.now()}-${prev.length}`,
+        side: nextSide,
+        partName: "",
+        partNo: "",
+        unitPriceWon: 0,
+      },
+    ]);
+  };
+
+  const handleChangeEditPartRow = (
+    id: string,
+    field: keyof QuotationPartPriceItem,
+    value: string | number
+  ) => {
+    setEditPricingParts((prev) => {
+      const next = prev.map((row) => (row.id === id ? { ...row, [field]: value } : row));
+      if (field === "unitPriceWon" && next.length > 0 && next[0].id === id) {
+        setEditPricingUnitWon(Number(value || 0));
+      }
+      return next;
+    });
+  };
+
+  const handleRemoveEditPartRow = (id: string) => {
+    if (editPricingParts.length <= 1) {
+      alert("최소 1개 이상의 부품 단가 항목이 필요합니다.");
+      return;
+    }
+    setEditPricingParts((prev) => {
+      const next = prev.filter((row) => row.id !== id);
+      if (next.length > 0) {
+        setEditPricingUnitWon(Number(next[0].unitPriceWon || 0));
+      }
+      return next;
+    });
+  };
+
+  // [신설] 상세 모달 금형 견적가 / 패밀리 부품별 개별 단가 수정 저장 (PostgreSQL DB 반영)
+  const handleSaveDetailPricing = async () => {
+    if (!selectedItem) return;
+    setIsSavingDetailPricing(true);
+    try {
+      const sanitizedParts = editPricingParts.map((p) => ({
+        ...p,
+        partName: p.partName.trim(),
+        partNo: (p.partNo || "").trim(),
+        unitPriceWon: Number(p.unitPriceWon || 0),
+      }));
+
+      const finalMoldWon = Number(editPricingMoldWon || 0);
+      const finalUnitWon = Number(
+        editPricingUnitWon || sanitizedParts[0]?.unitPriceWon || 0
+      );
+
+      const updated: PrimeQuotationItem = {
+        ...selectedItem,
+        moldEstimateWon: finalMoldWon,
+        partUnitPriceWon: finalUnitWon,
+        partPriceItems: sanitizedParts,
+      };
+
+      const res = await fetch("/api/v1/prime-quotations", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...updated, originalQuotationNo: selectedItem.quotationNo }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "DB 수정 저장 실패");
+      }
+
+      setSelectedItem(updated);
+      setData((prev) => prev.map((q) => (q.id === selectedItem.id ? updated : q)));
+      setEditMoldEstimateWon(finalMoldWon);
+      setEditPartUnitPriceWon(finalUnitWon);
+      setIsEditingPricing(false);
+      alert(`[${updated.quotationNo}] 금형 견적금액 및 부품별 개별 단가가 DB에 저장되었습니다.`);
+    } catch (e: any) {
+      console.error("[PrimeQuotation] Save Detail Pricing Error:", e);
+      alert(`금액/단가 수정 저장 중 오류가 발생했습니다: ${e?.message || e}`);
+    } finally {
+      setIsSavingDetailPricing(false);
+    }
+  };
+
+  // [신설] 사전검토 결과 바탕으로 원청사 제출 견적가(금형가/부품단가) 반영 및 DB 저장
+  const handleApplyCustomerQuotePrices = async (nextStatus?: PrimeQuotationStatus) => {
+    if (!selectedItem) return;
+    setIsSavingPriceEdit(true);
+    try {
+      const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split("T")[0];
+      const updatedPartItems: QuotationPartPriceItem[] =
+        selectedItem.partPriceItems && selectedItem.partPriceItems.length > 0
+          ? selectedItem.partPriceItems.map((p) => ({ ...p, unitPriceWon: Number(editPartUnitPriceWon || 0) }))
+          : [{ id: `p-${Date.now()}`, side: "공용", partName: selectedItem.productName, unitPriceWon: Number(editPartUnitPriceWon || 0) }];
+
+      const targetStatus = nextStatus || (selectedItem.status === "외주사전검토중" ? "견적서작성중" : selectedItem.status);
+      const updated: PrimeQuotationItem = {
+        ...selectedItem,
+        moldEstimateWon: Number(editMoldEstimateWon || 0),
+        partUnitPriceWon: Number(editPartUnitPriceWon || 0),
+        partPriceItems: updatedPartItems,
+        status: targetStatus,
+        submittedDate: targetStatus === "고객사제출완료" ? (selectedItem.submittedDate || today) : selectedItem.submittedDate,
+        preReviewInfo: selectedItem.preReviewInfo
+          ? {
+              ...selectedItem.preReviewInfo,
+              decisionStatus:
+                selectedItem.preReviewInfo.decisionStatus === "외주결정완료"
+                  ? "외주결정완료"
+                  : "고객사검토중",
+            }
+          : undefined,
+      };
+
+      await updateQuotationInDB(updated);
+      setSelectedItem(updated);
+      setData((prev) => prev.map((q) => (q.id === selectedItem.id ? updated : q)));
+      alert(
+        nextStatus === "고객사제출완료"
+          ? `[${updated.quotationNo}] 외주 사전검토 결과를 반영하여 원청사 견적 제출 완료 처리되었습니다. (DB 저장 완료)`
+          : `[${updated.quotationNo}] 원청사 견적 금액(금형 ${updated.moldEstimateWon.toLocaleString()}원 / 부품 ${updated.partUnitPriceWon?.toLocaleString()}원)이 DB에 반영되었습니다.`
+      );
+    } catch (e: any) {
+      alert(`견적 금액 반영 중 오류: ${e?.message || e}`);
+    } finally {
+      setIsSavingPriceEdit(false);
+    }
+  };
+
+  // [신설] 원청사 수주 확정 / 프로젝트 승격 후 최종 외주처(우성/뉴몰드 등) 결정 확정 -> 3개 테이블 DB 일괄 동기화
+  const handleConfirmOutsourceDecision = async () => {
+    if (!selectedItem || !selectedItem.preReviewInfo) return;
+    if (!decisionMoldVendor && !decisionMassVendor) {
+      alert("최종 결정할 금형 또는 양산 외주처를 선택해주세요.");
+      return;
+    }
+    if (
+      !confirm(
+        `[최종 외주 결정 확정]\n\n` +
+        `견적번호: ${selectedItem.quotationNo}\n` +
+        `• 최종 금형 외주처: ${decisionMoldVendor || "미선택"}\n` +
+        `• 최종 양산 외주처: ${decisionMassVendor || "미선택"}\n\n` +
+        `확정 시 원청사 견적, 금형/양산 외주 견적(수주확정) 및 프로젝트 관리대장 DB에 즉시 반영됩니다. 진행하시겠습니까?`
+      )
+    ) {
+      return;
+    }
+
+    setIsSavingDecision(true);
+    try {
+      const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split("T")[0];
+      const updatedPreReview: PreOutsourceReviewInfo = {
+        ...selectedItem.preReviewInfo,
+        decidedMoldVendor: decisionMoldVendor || undefined,
+        decidedMassVendor: decisionMassVendor || undefined,
+        decidedAt: today,
+        decisionStatus: "외주결정완료",
+      };
+
+      const decisionMemo: QuotationMemoItem = {
+        id: `memo-dec-${Date.now()}`,
+        author: "MPSI 영업/구매팀",
+        content: `[수주 후 최종 외주 결정 완료]\n금형 외주처: ${decisionMoldVendor || "-"} / 양산 외주처: ${decisionMassVendor || "-"}`,
+        createdAt: today,
+      };
+
+      const updatedPrime: PrimeQuotationItem = {
+        ...selectedItem,
+        preReviewInfo: updatedPreReview,
+        memos: [decisionMemo, ...(selectedItem.memos || [])],
+      };
+
+      // 1. MpsiPrimeQuotation DB 업데이트
+      await updateQuotationInDB(updatedPrime);
+
+      // 2. MpsiMoldQuotation DB 수주확정 업데이트
+      if (decisionMoldVendor && linkedMoldQuote) {
+        const isInHouse = decisionMoldVendor.includes("자체");
+        const matchedQuote = (linkedMoldQuote.vendorQuotes || []).find(
+          (vq: any) => vq.vendorName === decisionMoldVendor
+        );
+        const updatedVendorQuotes = (linkedMoldQuote.vendorQuotes || []).map((vq: any) => ({
+          ...vq,
+          status: vq.vendorName === decisionMoldVendor ? "수주확정" : "반려/미성사",
+        }));
+
+        await fetch("/api/v1/mold-dev/quotations", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...linkedMoldQuote,
+            status: isInHouse ? "자체진행" : "수주확정",
+            productionType: isInHouse ? "IN_HOUSE" : "OUTSOURCING",
+            selectedVendorName: decisionMoldVendor,
+            vendorName: decisionMoldVendor,
+            quoteAmountWon: matchedQuote?.totalAmountWon || linkedMoldQuote.quoteAmountWon || selectedItem.moldEstimateWon,
+            vendorQuotes: updatedVendorQuotes,
+          }),
+        });
+      }
+
+      // 3. MpsiMassQuotation DB 수주확정 업데이트
+      if (decisionMassVendor && linkedMassQuote) {
+        const isInHouse = decisionMassVendor.includes("자체");
+        const matchedQuote = (linkedMassQuote.vendorQuotes || []).find(
+          (vq: any) => vq.vendorName === decisionMassVendor
+        );
+        const updatedVendorQuotes = (linkedMassQuote.vendorQuotes || []).map((vq: any) => ({
+          ...vq,
+          status: vq.vendorName === decisionMassVendor ? "수주확정" : "반려/미성사",
+        }));
+
+        await fetch("/api/v1/mass-prod/quotations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...linkedMassQuote,
+            status: isInHouse ? "자체진행" : "양산계약확정",
+            productionType: isInHouse ? "IN_HOUSE" : "OUTSOURCING",
+            selectedVendorName: decisionMassVendor,
+            vendorName: decisionMassVendor,
+            finalUnitPrice: matchedQuote?.finalUnitPrice || linkedMassQuote.finalUnitPrice || selectedItem.partUnitPriceWon || 0,
+            vendorQuotes: updatedVendorQuotes,
+          }),
+        });
+      }
+
+      // 4. 이미 프로젝트 승격 완료된 경우 ProjectMaster에도 외주처 즉시 동기화
+      if (selectedItem.status === "프로젝트 승격" || selectedItem.officialProjectNo) {
+        const pjtKey = selectedItem.officialProjectNo || selectedItem.projectNo;
+        updateStep(pjtKey, {
+          ...(decisionMoldVendor ? { moldVendor: decisionMoldVendor, moldProductionType: decisionMoldVendor.includes("자체") ? "IN_HOUSE" : "OUTSOURCING" } : {}),
+          ...(decisionMassVendor ? { massVendor: decisionMassVendor, massProductionType: decisionMassVendor.includes("자체") ? "IN_HOUSE" : "OUTSOURCING" } : {}),
+        });
+      }
+
+      setSelectedItem(updatedPrime);
+      setData((prev) => prev.map((q) => (q.id === selectedItem.id ? updatedPrime : q)));
+      await fetchLinkedOutsourceQuotes(updatedPrime);
+      alert(`[${selectedItem.quotationNo}] 최종 외주 결정이 모든 DB 테이블에 반영되었습니다.`);
+    } catch (e: any) {
+      console.error("[Outsource Decision Error]", e);
+      alert(`외주 결정 저장 중 오류가 발생했습니다: ${e?.message || e}`);
+    } finally {
+      setIsSavingDecision(false);
+    }
   };
 
   const handleSelectProject = (pNo: string) => {
@@ -859,12 +1630,22 @@ export default function QuotationPage() {
       ? item.quotationNo
       : deriveQuoteNoFromProjectNo(officialPjtNo);
 
-    // [요구사항 1] 품목(품번) 자동 추출: 견적 품목단가표의 품번 또는 기초정보 품목 매칭
+    // [요구사항 1] 품목(품번) 자동 추출: 견적 품목단가표의 품번 또는 기초정보 품목 매칭 (정확 일치 1순위)
     let derivedPartNo = item.partPriceItems?.find((p) => p.partNo)?.partNo || "";
     if (!derivedPartNo && item.productName) {
-      const matchedProduct = registeredProducts.find(
-        (rp) => rp.itemName === item.productName || item.productName.includes(rp.itemName) || rp.itemName.includes(item.productName)
+      const normProd = item.productName.trim().toLowerCase();
+      const exactProduct = registeredProducts.find(
+        (rp) => (rp.itemName || "").trim().toLowerCase() === normProd
       );
+      const matchedProduct =
+        exactProduct ||
+        [...registeredProducts]
+          .filter((rp) => {
+            const normRp = (rp.itemName || "").trim().toLowerCase();
+            return normRp.length >= 2 && (normProd.includes(normRp) || normRp.includes(normProd));
+          })
+          .sort((a, b) => (b.itemName || "").length - (a.itemName || "").length)[0];
+
       if (matchedProduct?.itemCode) {
         derivedPartNo = matchedProduct.itemCode;
       }
@@ -889,10 +1670,10 @@ export default function QuotationPage() {
       moldNo: derivedMoldNo, // 금형번호 자동 바인딩 (예: MI26001)
       moldDegree: "M1",
       changeType: "N001",
-      moldProductionType: "OUTSOURCING",
-      moldVendor: "", // 외주업체 선택 대기
-      massProductionType: "OUTSOURCING",
-      massVendor: "", // 기본 입력 제외
+      moldProductionType: item.preReviewInfo?.decidedMoldVendor?.includes("자체") ? "IN_HOUSE" : "OUTSOURCING",
+      moldVendor: item.preReviewInfo?.decidedMoldVendor || "", // 수주 후 외주 결정 시 자동 바인딩, 미결정 시 대기
+      massProductionType: item.preReviewInfo?.decidedMassVendor?.includes("자체") ? "IN_HOUSE" : "OUTSOURCING",
+      massVendor: item.preReviewInfo?.decidedMassVendor || "", // 수주 후 외주 결정 시 자동 바인딩
       cavity: "", // 기본 입력 제외
       material: "",
       partWeight: "",
@@ -1307,6 +2088,8 @@ export default function QuotationPage() {
     switch (status) {
       case "견적요청접수":
         return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-zinc-100 text-zinc-700 border border-zinc-300">요청접수</span>;
+      case "외주사전검토중":
+        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-100 text-violet-800 border border-violet-300">외주사전검토중</span>;
       case "견적서작성중":
         return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">작성중</span>;
       case "고객사제출완료":
@@ -1423,6 +2206,7 @@ export default function QuotationPage() {
             >
               <option value="ALL">전체 상태</option>
               <option value="견적요청접수">견적요청접수</option>
+              <option value="외주사전검토중">외주사전검토중</option>
               <option value="견적서작성중">견적서작성중</option>
               <option value="고객사제출완료">고객사제출완료</option>
               <option value="원청사협의중">원청사협의중</option>
@@ -1455,6 +2239,14 @@ export default function QuotationPage() {
             </span>
           </div>
           <div className="flex items-center gap-1.5">
+            <Button
+              onClick={handleOpenPreReviewModal}
+              className="h-7 px-3 bg-violet-600 hover:bg-violet-700 text-white text-xs gap-1 shadow-2xs"
+              title="우성/뉴몰드 등 외주처에 사전 견적 검토를 먼저 의뢰한 뒤 원청사 제출 및 수주 후 외주 결정 진행"
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" />
+              견적 검토후 견적등록
+            </Button>
             <Button 
               onClick={() => alert("원청사 견적 목록이 Excel 파일로 다운로드되었습니다.")}
               variant="outline" 
@@ -1505,6 +2297,20 @@ export default function QuotationPage() {
                   {/* [요청 1 & 2] 견적번호 = PJT번호 및 수주확정 시 승격된 정식 PJT 번호(MI26001P0) 양방향 표기 */}
                   <td className="p-1.5 border-r font-mono">
                     <span className="font-bold text-sky-700 dark:text-sky-400">{row.quotationNo}</span>
+                    {row.reviewMode === "PRE_OUTSOURCE_REVIEW" && row.preReviewInfo && (
+                      <div className="mt-0.5 flex flex-wrap gap-0.5">
+                        <span
+                          className={`px-1.5 py-0.2 rounded font-sans font-bold text-[9px] border inline-flex items-center gap-0.5 ${
+                            row.preReviewInfo.decisionStatus === "외주결정완료"
+                              ? "bg-teal-100 text-teal-800 border-teal-300"
+                              : "bg-violet-100 text-violet-800 border-violet-300"
+                          }`}
+                          title="우성/뉴몰드 사전 견적 검토 선의뢰 케이스"
+                        >
+                          {row.preReviewInfo.decisionStatus === "외주결정완료" ? "외주결정완료" : "외주사전검토"}
+                        </span>
+                      </div>
+                    )}
                     {row.officialProjectNo && row.officialProjectNo !== row.quotationNo && (
                       <div className="mt-0.5">
                         <span 
@@ -1648,6 +2454,330 @@ export default function QuotationPage() {
           </table>
         </div>
       </div>
+
+      {/* 3-0. [신설] 견적 검토후 견적등록 모달 (우성/뉴몰드 선의뢰 -> 고객사 제출 -> 수주 후 외주 결정) */}
+      {isPreReviewModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3">
+          <div className="bg-white dark:bg-zinc-900 border rounded-lg shadow-xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh]">
+            <div className="flex items-center justify-between px-4 py-3 bg-violet-50 dark:bg-violet-950/40 border-b border-violet-200 dark:border-violet-800">
+              <div className="flex items-center gap-2 font-bold text-sm text-violet-900 dark:text-violet-200">
+                <ClipboardCheck className="h-4 w-4 text-violet-600" />
+                <span>견적 검토후 견적등록 (외주 사전 견적 의뢰 ➔ 고객사 제출 ➔ 수주 후 외주 결정)</span>
+              </div>
+              <button onClick={() => setIsPreReviewModalOpen(false)} className="text-zinc-400 hover:text-zinc-600">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto flex flex-col gap-3 text-xs">
+              {/* 4단계 프로세스 안내 배너 */}
+              <div className="p-2.5 rounded-md bg-violet-50/70 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800 flex items-center justify-between gap-1 text-[11px] flex-wrap">
+                <span className="font-bold text-violet-800 dark:text-violet-300">① 우성/뉴몰드 사전 의뢰</span>
+                <ArrowRight className="h-3 w-3 text-violet-400" />
+                <span className="text-zinc-600 dark:text-zinc-300">② 회신 검토·원청사 제출</span>
+                <ArrowRight className="h-3 w-3 text-violet-400" />
+                <span className="text-zinc-600 dark:text-zinc-300">③ 원청사 수주/승격</span>
+                <ArrowRight className="h-3 w-3 text-violet-400" />
+                <span className="text-zinc-600 dark:text-zinc-300">④ 최종 외주 결정</span>
+              </div>
+
+              {/* 1. 원청사 및 기본 정보 */}
+              <div className="border rounded-md p-3 flex flex-col gap-2.5 bg-zinc-50/40 dark:bg-zinc-800/30">
+                <div className="font-bold text-zinc-800 dark:text-zinc-100 flex items-center gap-1.5 border-b pb-1.5">
+                  <Building2 className="h-3.5 w-3.5 text-sky-600" />
+                  <span>1. 원청사 및 프로젝트 기본 정보</span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label className="text-zinc-600 font-medium block mb-1">견적번호 (자동 채번) *</label>
+                    <Input
+                      value={preReviewForm.quotationNo}
+                      onChange={(e) => setPreReviewForm({ ...preReviewForm, quotationNo: e.target.value })}
+                      className="h-7 text-xs font-mono font-bold text-sky-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-zinc-600 font-medium block mb-1">원청사 (고객사) *</label>
+                    <select
+                      value={preReviewForm.customerName}
+                      onChange={(e) => setPreReviewForm({ ...preReviewForm, customerName: e.target.value })}
+                      className="w-full h-7 rounded-md border bg-white dark:bg-zinc-900 px-2 text-xs font-bold"
+                    >
+                      {CUSTOMER_OPTIONS.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-zinc-600 font-medium block mb-1">원청사 제출 마감일</label>
+                    <Input
+                      type="date"
+                      value={preReviewForm.submissionDeadline}
+                      onChange={(e) => setPreReviewForm({ ...preReviewForm, submissionDeadline: e.target.value })}
+                      className="h-7 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-zinc-600 font-medium block mb-1">담당부서</label>
+                    <Input
+                      value={preReviewForm.customerDept}
+                      onChange={(e) => setPreReviewForm({ ...preReviewForm, customerDept: e.target.value })}
+                      placeholder="예: 바디의장개발팀"
+                      className="h-7 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-zinc-600 font-medium block mb-1">원청사 담당자</label>
+                    <Input
+                      value={preReviewForm.customerManager}
+                      onChange={(e) => setPreReviewForm({ ...preReviewForm, customerManager: e.target.value })}
+                      placeholder="담당자명"
+                      className="h-7 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-zinc-600 font-medium block mb-1">연락처</label>
+                    <Input
+                      value={preReviewForm.customerContact}
+                      onChange={(e) => setPreReviewForm({ ...preReviewForm, customerContact: e.target.value })}
+                      placeholder="010-0000-0000"
+                      className="h-7 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label className="text-zinc-600 font-medium block mb-1">견적명 (차종/프로젝트명)</label>
+                    <Input
+                      value={preReviewForm.projectName}
+                      onChange={(e) => setPreReviewForm({ ...preReviewForm, projectName: e.target.value })}
+                      placeholder="예: 현대 NX5 센터콘솔 모듈"
+                      className="h-7 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-zinc-600 font-medium block mb-1">제품명 *</label>
+                    <select
+                      value={registeredProducts.some((p) => p.itemName === preReviewForm.productName) ? preReviewForm.productName : "DIRECT"}
+                      onChange={(e) => {
+                        if (e.target.value !== "DIRECT") {
+                          setPreReviewForm({ ...preReviewForm, productName: e.target.value });
+                        }
+                      }}
+                      className="w-full h-7 rounded-md border bg-white dark:bg-zinc-900 px-2 text-xs mb-1"
+                    >
+                      <option value="DIRECT">-- 직접 입력 또는 기초정보 선택 --</option>
+                      {registeredProducts.map((p) => (
+                        <option key={p.itemCode} value={p.itemName}>{p.itemName} ({p.itemCode})</option>
+                      ))}
+                    </select>
+                    <Input
+                      value={preReviewForm.productName}
+                      onChange={(e) => setPreReviewForm({ ...preReviewForm, productName: e.target.value })}
+                      placeholder="제품명 직접 입력"
+                      className="h-7 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-zinc-600 font-medium block mb-1">예상 양산 수량</label>
+                    <Input
+                      value={preReviewForm.productionVolume}
+                      onChange={(e) => setPreReviewForm({ ...preReviewForm, productionVolume: e.target.value })}
+                      placeholder="예: 연간 100,000대"
+                      className="h-7 text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. 사전 견적 검토 의뢰 외주처 선택 (우성 / 뉴몰드 등 DB 연동) */}
+              <div className="border border-violet-200 dark:border-violet-800 rounded-md p-3 flex flex-col gap-2.5 bg-violet-50/30 dark:bg-violet-950/20">
+                <div className="font-bold text-violet-900 dark:text-violet-200 flex items-center justify-between border-b border-violet-200/70 pb-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <Wrench className="h-3.5 w-3.5 text-violet-600" />
+                    <span>2. 사전 견적 검토 의뢰 외주처 선택 (협력사 포털 DB 즉시 발행)</span>
+                  </div>
+                  <span className="text-[10px] font-normal text-violet-600">복수 선택 가능</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* 금형 외주처 */}
+                  <div className="p-2.5 rounded border bg-white dark:bg-zinc-900 flex flex-col gap-1.5">
+                    <div className="flex items-center gap-1.5 font-bold text-zinc-800 dark:text-zinc-200 text-[11px]">
+                      <Wrench className="h-3 w-3 text-purple-600" />
+                      <span>금형 제작 사전 의뢰처 (MpsiMoldQuotation)</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 mt-0.5">
+                      {MOLD_VENDOR_LIST.filter((v) => !v.isSelf).map((vendor) => {
+                        const checked = preReviewForm.moldVendors.includes(vendor.name);
+                        return (
+                          <button
+                            key={vendor.id}
+                            type="button"
+                            onClick={() => togglePreReviewVendor("mold", vendor.name)}
+                            className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors flex items-center gap-1 ${
+                              checked
+                                ? "bg-purple-600 text-white border-purple-700 shadow-2xs"
+                                : "bg-zinc-50 text-zinc-700 border-zinc-300 hover:bg-purple-50"
+                            }`}
+                          >
+                            {checked && <Check className="h-3 w-3" />}
+                            <span>{vendor.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 양산 외주처 */}
+                  <div className="p-2.5 rounded border bg-white dark:bg-zinc-900 flex flex-col gap-1.5">
+                    <div className="flex items-center gap-1.5 font-bold text-zinc-800 dark:text-zinc-200 text-[11px]">
+                      <Factory className="h-3 w-3 text-emerald-600" />
+                      <span>양산 사출 사전 의뢰처 (MpsiMassQuotation)</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 mt-0.5">
+                      {MASS_VENDOR_LIST.filter((v) => !v.isSelf).map((vendor) => {
+                        const checked = preReviewForm.massVendors.includes(vendor.name);
+                        return (
+                          <button
+                            key={vendor.id}
+                            type="button"
+                            onClick={() => togglePreReviewVendor("mass", vendor.name)}
+                            className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors flex items-center gap-1 ${
+                              checked
+                                ? "bg-emerald-600 text-white border-emerald-700 shadow-2xs"
+                                : "bg-zinc-50 text-zinc-700 border-zinc-300 hover:bg-emerald-50"
+                            }`}
+                          >
+                            {checked && <Check className="h-3 w-3" />}
+                            <span>{vendor.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 참고 기술 사양 */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label className="text-zinc-600 font-medium block mb-1">Cavity 사양</label>
+                    <Input
+                      value={preReviewForm.cavity}
+                      onChange={(e) => setPreReviewForm({ ...preReviewForm, cavity: e.target.value })}
+                      placeholder="예: 1*2 Cavity (LH/RH)"
+                      className="h-7 text-xs bg-white dark:bg-zinc-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-zinc-600 font-medium block mb-1">적용 수지 (Resin)</label>
+                    <Input
+                      value={preReviewForm.resin}
+                      onChange={(e) => setPreReviewForm({ ...preReviewForm, resin: e.target.value })}
+                      placeholder="예: PP-TD20 / ABS"
+                      className="h-7 text-xs bg-white dark:bg-zinc-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-zinc-600 font-medium block mb-1">목표 T1 일정</label>
+                    <Input
+                      type="date"
+                      value={preReviewForm.targetT1Date}
+                      onChange={(e) => setPreReviewForm({ ...preReviewForm, targetT1Date: e.target.value })}
+                      className="h-7 text-xs bg-white dark:bg-zinc-900"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. 기술자료/도면 첨부 및 요청 메모 */}
+              <div className="border rounded-md p-3 flex flex-col gap-2 bg-white dark:bg-zinc-900">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-zinc-800 dark:text-zinc-100 flex items-center gap-1.5">
+                    <Paperclip className="h-3.5 w-3.5 text-sky-600" />
+                    <span>3. 사전 검토용 기술자료 / 도면 첨부 (선택)</span>
+                  </span>
+                  <input
+                    ref={preReviewFileInputRef}
+                    type="file"
+                    multiple
+                    onChange={handlePreReviewFilesUpload}
+                    className="hidden"
+                  />
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={isUploadingPreReviewFiles}
+                    onClick={() => preReviewFileInputRef.current?.click()}
+                    className="h-6 px-2.5 text-[11px] gap-1 border-violet-300 text-violet-700 hover:bg-violet-50"
+                  >
+                    <Upload className="h-3 w-3" />
+                    {isUploadingPreReviewFiles ? "업로드 중..." : "도면/사양서 첨부 (+)"}
+                  </Button>
+                </div>
+
+                {preReviewForm.specFiles.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    {preReviewForm.specFiles.map((sf, idx) => (
+                      <div key={sf.id} className="flex items-center justify-between px-2 py-1 rounded bg-zinc-50 border text-[11px]">
+                        <div className="flex items-center gap-1.5 truncate">
+                          <FileText className="h-3 w-3 text-violet-600 shrink-0" />
+                          <span className="truncate font-medium">{sf.fileName}</span>
+                          <span className="text-[10px] text-zinc-400">({sf.fileSize})</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreReviewForm((prev) => ({
+                              ...prev,
+                              specFiles: prev.specFiles.filter((_, i) => i !== idx),
+                            }))
+                          }
+                          className="text-rose-500 hover:text-rose-700 ml-2"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div>
+                  <label className="text-zinc-600 font-medium block mb-1">외주처 전달 검토 요청사항</label>
+                  <textarea
+                    value={preReviewForm.reviewMemo}
+                    onChange={(e) => setPreReviewForm({ ...preReviewForm, reviewMemo: e.target.value })}
+                    placeholder="예: 원청사 1차 RFQ 검토 건입니다. 우성정공은 금형비/제작일수, 뉴몰드는 사출단가/CT 회신 부탁드립니다. (수주 확정 후 최종 외주 결정 예정)"
+                    className="w-full h-16 p-2 rounded-md border text-xs bg-transparent"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="px-4 py-3 bg-zinc-50 dark:bg-zinc-800 border-t flex items-center justify-between gap-2">
+              <span className="text-[11px] text-zinc-500">
+                등록 시 원청사 견적 + 선택된 외주처 DB에 동시 저장됩니다.
+              </span>
+              <div className="flex items-center gap-2">
+                <Button onClick={() => setIsPreReviewModalOpen(false)} variant="outline" className="h-7 text-xs">
+                  취소
+                </Button>
+                <Button
+                  onClick={handleSavePreReviewQuotation}
+                  disabled={isSubmittingPreReview || isUploadingPreReviewFiles}
+                  className="h-7 text-xs bg-violet-600 hover:bg-violet-700 text-white gap-1"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {isSubmittingPreReview ? "DB 저장 및 의뢰 중..." : "사전 견적 의뢰 및 견적 등록"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 3. 신규 원청사 견적 등록 모달 */}
       {isNewModalOpen && (
@@ -2061,90 +3191,492 @@ export default function QuotationPage() {
                 </div>
               </div>
 
-              {/* [요청 3] 패밀리 금형 부품별 개별 단가 구성 (LH / RH / 공용) */}
+              {/* [신설] 외주 사전 견적 검토 회신 현황 -> 고객사 제출 -> 수주 후 최종 외주 결정 패널 */}
+              {(selectedItem.reviewMode === "PRE_OUTSOURCE_REVIEW" || selectedItem.preReviewInfo) && selectedItem.preReviewInfo && (
+                <div className="border-2 border-violet-200 dark:border-violet-800 rounded-md p-3 flex flex-col gap-3 bg-violet-50/30 dark:bg-violet-950/20">
+                  <div className="flex items-center justify-between border-b border-violet-200 dark:border-violet-800 pb-2 flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <ClipboardCheck className="h-4 w-4 text-violet-600" />
+                      <span className="font-bold text-xs text-violet-900 dark:text-violet-200">
+                        외주 사전 견적 검토 (우성/뉴몰드) ➔ 원청사 제출 ➔ 수주 후 외주 결정
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          selectedItem.preReviewInfo.decisionStatus === "외주결정완료"
+                            ? "bg-teal-100 text-teal-800 border-teal-300"
+                            : "bg-violet-100 text-violet-800 border-violet-300"
+                        }`}
+                      >
+                        {selectedItem.preReviewInfo.decisionStatus || "검토의뢰중"}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={isLoadingLinkedQuotes}
+                      onClick={() => fetchLinkedOutsourceQuotes(selectedItem)}
+                      className="h-6 px-2 text-[10px] gap-1 border-violet-300 text-violet-700 hover:bg-violet-100"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${isLoadingLinkedQuotes ? "animate-spin" : ""}`} />
+                      협력사 회신 DB 새로고침
+                    </Button>
+                  </div>
+
+                  {/* STEP 1: 협력사 사전 견적 회신 현황 (실시간 DB) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {/* 금형 외주 회신 카드 */}
+                    <div className="p-2.5 rounded border bg-white dark:bg-zinc-900 flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between border-b pb-1">
+                        <span className="font-bold text-[11px] text-purple-800 dark:text-purple-300 flex items-center gap-1">
+                          <Wrench className="h-3 w-3" />
+                          금형 사전 검토 회신 ({selectedItem.preReviewInfo.moldVendors.join(", ") || "미의뢰"})
+                        </span>
+                        {linkedMoldQuote && (
+                          <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                            {linkedMoldQuote.status}
+                          </span>
+                        )}
+                      </div>
+                      {selectedItem.preReviewInfo.moldVendors.length === 0 ? (
+                        <div className="text-[11px] text-zinc-400 py-1">금형 외주 사전 의뢰 없음</div>
+                      ) : !linkedMoldQuote ? (
+                        <div className="text-[11px] text-zinc-400 py-1">
+                          {isLoadingLinkedQuotes ? "DB 조회 중..." : "금형 견적 DB 대기 중"}
+                        </div>
+                      ) : (linkedMoldQuote.vendorQuotes && linkedMoldQuote.vendorQuotes.length > 0) ? (
+                        <div className="flex flex-col gap-1">
+                          {linkedMoldQuote.vendorQuotes.map((vq: any, vIdx: number) => (
+                            <div key={vq.id || vIdx} className="p-1.5 rounded bg-purple-50/50 border border-purple-100 flex items-center justify-between text-[11px]">
+                              <div>
+                                <div className="font-bold text-zinc-800">{vq.vendorName}</div>
+                                <div className="text-[10px] text-zinc-500">
+                                  제작 {vq.availableMfgDays || "-"}일 | 제출일 {vq.submittedDate || "-"}
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <div className="font-mono font-bold text-purple-700">
+                                  {Number(vq.totalAmountWon || 0).toLocaleString()}원
+                                </div>
+                                <span className="text-[9.5px] font-bold text-purple-600">{vq.status}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : Number(linkedMoldQuote.quoteAmountWon || 0) > 0 ? (
+                        <div className="p-1.5 rounded bg-purple-50/50 border border-purple-100 flex items-center justify-between text-[11px]">
+                          <span className="font-bold text-zinc-800">{linkedMoldQuote.vendorName}</span>
+                          <span className="font-mono font-bold text-purple-700">
+                            {Number(linkedMoldQuote.quoteAmountWon).toLocaleString()}원
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-amber-600 py-1">
+                          협력사 포털({selectedItem.preReviewInfo.moldVendors.join(", ")}) 견적 회신 대기 중
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 양산 외주 회신 카드 */}
+                    <div className="p-2.5 rounded border bg-white dark:bg-zinc-900 flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between border-b pb-1">
+                        <span className="font-bold text-[11px] text-emerald-800 dark:text-emerald-300 flex items-center gap-1">
+                          <Factory className="h-3 w-3" />
+                          양산 사전 검토 회신 ({selectedItem.preReviewInfo.massVendors.join(", ") || "미의뢰"})
+                        </span>
+                        {linkedMassQuote && (
+                          <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                            {linkedMassQuote.status}
+                          </span>
+                        )}
+                      </div>
+                      {selectedItem.preReviewInfo.massVendors.length === 0 ? (
+                        <div className="text-[11px] text-zinc-400 py-1">양산 외주 사전 의뢰 없음</div>
+                      ) : !linkedMassQuote ? (
+                        <div className="text-[11px] text-zinc-400 py-1">
+                          {isLoadingLinkedQuotes ? "DB 조회 중..." : "양산 견적 DB 대기 중"}
+                        </div>
+                      ) : (linkedMassQuote.vendorQuotes && linkedMassQuote.vendorQuotes.length > 0) ? (
+                        <div className="flex flex-col gap-1">
+                          {linkedMassQuote.vendorQuotes.map((vq: any, vIdx: number) => (
+                            <div key={vq.id || vIdx} className="p-1.5 rounded bg-emerald-50/50 border border-emerald-100 flex items-center justify-between text-[11px]">
+                              <div>
+                                <div className="font-bold text-zinc-800">{vq.vendorName}</div>
+                                <div className="text-[10px] text-zinc-500">
+                                  제출일 {vq.submittedDate || "-"}
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <div className="font-mono font-bold text-emerald-700">
+                                  {Number(vq.finalUnitPrice || vq.unitPrice || 0).toLocaleString()}원/EA
+                                </div>
+                                <span className="text-[9.5px] font-bold text-emerald-600">{vq.status}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : Number(linkedMassQuote.finalUnitPrice || 0) > 0 ? (
+                        <div className="p-1.5 rounded bg-emerald-50/50 border border-emerald-100 flex items-center justify-between text-[11px]">
+                          <span className="font-bold text-zinc-800">{linkedMassQuote.vendorName}</span>
+                          <span className="font-mono font-bold text-emerald-700">
+                            {Number(linkedMassQuote.finalUnitPrice).toLocaleString()}원/EA
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-amber-600 py-1">
+                          협력사 포털({selectedItem.preReviewInfo.massVendors.join(", ")}) 단가 회신 대기 중
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* STEP 2: 회신 결과 기반 원청사 제출 견적가 입력 및 고객사 제출 */}
+                  <div className="p-2.5 rounded border bg-white dark:bg-zinc-900 flex flex-col gap-2">
+                    <div className="font-bold text-[11px] text-sky-900 dark:text-sky-300 flex items-center justify-between">
+                      <span>② 외주 검토 결과 반영 ➔ 원청사 제출 견적가 설정</span>
+                      <span className="text-[10px] font-normal text-zinc-400">마진·제경비 반영 후 고객사 제출</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+                      <div>
+                        <label className="text-[10px] text-zinc-500 font-medium block mb-0.5">원청사 금형 견적가 (원)</label>
+                        <CurrencyInput
+                          value={editMoldEstimateWon}
+                          onChange={(val) => setEditMoldEstimateWon(val)}
+                          className="h-7 text-xs font-mono font-bold text-sky-700"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-zinc-500 font-medium block mb-0.5">원청사 부품 단가 (원/EA)</label>
+                        <CurrencyInput
+                          value={editPartUnitPriceWon}
+                          onChange={(val) => setEditPartUnitPriceWon(val)}
+                          className="h-7 text-xs font-mono font-bold text-emerald-700"
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={isSavingPriceEdit}
+                        onClick={() => handleApplyCustomerQuotePrices()}
+                        className="h-7 text-[11px] border-sky-300 text-sky-700 hover:bg-sky-50"
+                      >
+                        원청사 견적가 저장
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        disabled={isSavingPriceEdit}
+                        onClick={() => handleApplyCustomerQuotePrices("고객사제출완료")}
+                        className="h-7 text-[11px] bg-sky-600 hover:bg-sky-700 text-white gap-1"
+                      >
+                        <Send className="h-3 w-3" />
+                        고객사 제출완료
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* STEP 3: 원청사 수주 확정 후 최종 외주 결정 */}
+                  <div className="p-2.5 rounded border border-teal-200 dark:border-teal-800 bg-teal-50/40 dark:bg-teal-950/20 flex flex-col gap-2">
+                    <div className="flex items-center justify-between flex-wrap gap-1">
+                      <span className="font-bold text-[11px] text-teal-900 dark:text-teal-200 flex items-center gap-1">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-teal-600" />
+                        ③ 원청사 수주 확정 후 최종 외주 결정 (금형/양산 DB 수주확정 연동)
+                      </span>
+                      {selectedItem.preReviewInfo.decidedAt && (
+                        <span className="text-[10px] font-bold text-teal-700">
+                          확정일: {selectedItem.preReviewInfo.decidedAt}
+                        </span>
+                      )}
+                    </div>
+
+                    {selectedItem.status !== "수주확정" && selectedItem.status !== "프로젝트 승격" ? (
+                      <div className="text-[11px] text-zinc-500 bg-white/80 dark:bg-zinc-900/60 p-2 rounded border border-dashed border-teal-300">
+                        하단의 <b>[수주 확정 (계약완료)]</b> 처리 후, 사전 검토했던 우성/뉴몰드 등 외주처 중 최종 발주처를 결정할 수 있습니다.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                        <div>
+                          <label className="text-[10px] text-zinc-600 font-bold block mb-0.5">최종 금형 외주처 결정</label>
+                          <select
+                            value={decisionMoldVendor}
+                            onChange={(e) => setDecisionMoldVendor(e.target.value)}
+                            className="w-full h-7 rounded-md border bg-white dark:bg-zinc-900 px-2 text-xs font-bold"
+                          >
+                            <option value="">-- 선택 안함 --</option>
+                            {MOLD_VENDOR_LIST.map((v) => (
+                              <option key={v.id} value={v.name}>
+                                {v.name}{selectedItem.preReviewInfo?.moldVendors.includes(v.name) ? " (사전의뢰)" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-zinc-600 font-bold block mb-0.5">최종 양산 외주처 결정</label>
+                          <select
+                            value={decisionMassVendor}
+                            onChange={(e) => setDecisionMassVendor(e.target.value)}
+                            className="w-full h-7 rounded-md border bg-white dark:bg-zinc-900 px-2 text-xs font-bold"
+                          >
+                            <option value="">-- 선택 안함 --</option>
+                            {MASS_VENDOR_LIST.map((v) => (
+                              <option key={v.id} value={v.name}>
+                                {v.name}{selectedItem.preReviewInfo?.massVendors.includes(v.name) ? " (사전의뢰)" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isSavingDecision}
+                          onClick={handleConfirmOutsourceDecision}
+                          className="h-7 text-[11px] bg-teal-600 hover:bg-teal-700 text-white font-bold gap-1"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {isSavingDecision
+                            ? "DB 반영 중..."
+                            : selectedItem.preReviewInfo.decisionStatus === "외주결정완료"
+                            ? "최종 외주 결정 변경 저장"
+                            : "최종 외주 결정 확정"}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* [요청 3] 패밀리 금형 부품별 개별 단가 구성 (LH / RH / 공용) - 등록 이후 수정 가능 (DB 연동) */}
               <div className="border rounded-md p-3 flex flex-col gap-2.5 bg-white dark:bg-zinc-900">
-                <div className="flex items-center justify-between pb-1.5 border-b">
+                <div className="flex items-center justify-between pb-1.5 border-b flex-wrap gap-2">
                   <div className="flex items-center gap-1.5">
                     <Layers className="h-4 w-4 text-purple-600" />
                     <span className="font-bold text-xs text-zinc-900 dark:text-zinc-100">
                       패밀리 금형 및 사출 부품별 개별 단가 구성
                     </span>
+                    <span className="text-[10px] text-zinc-400 hidden sm:inline">
+                      (동일 금형 내 LH/RH 형상 차이에 따른 부품단가 개별 적용)
+                    </span>
                   </div>
-                  <span className="text-[10px] text-zinc-400">
-                    동일 금형 내 LH/RH 형상 차이에 따른 부품단가 개별 적용
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {!isEditingPricing ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={handleStartEditDetailPricing}
+                        className="h-6 px-2 text-[11px] gap-1 border-purple-300 text-purple-700 hover:bg-purple-50 font-semibold"
+                      >
+                        <Edit3 className="h-3 w-3" />
+                        금액/단가 수정
+                      </Button>
+                    ) : (
+                      <>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={handleAddEditPartRow}
+                          className="h-6 px-2 text-[10px] gap-1 border-sky-300 text-sky-700 hover:bg-sky-50"
+                        >
+                          <Plus className="h-3 w-3" />
+                          부품 행 추가
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={isSavingDetailPricing}
+                          onClick={() => setIsEditingPricing(false)}
+                          className="h-6 px-2 text-[10px]"
+                        >
+                          취소
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isSavingDetailPricing}
+                          onClick={handleSaveDetailPricing}
+                          className="h-6 px-2.5 text-[10px] bg-purple-600 hover:bg-purple-700 text-white font-bold gap-1"
+                        >
+                          <Check className="h-3 w-3" />
+                          {isSavingDetailPricing ? "저장 중..." : "수정 저장"}
+                        </Button>
+                      </>
+                    )}
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  {/* 금형 견적 금액 (일회성 투자비) */}
-                  <div className="p-2.5 rounded bg-sky-50/50 dark:bg-zinc-800 border border-sky-100 dark:border-zinc-700 flex items-center justify-between">
-                    <div>
-                      <span className="text-[10px] font-bold text-zinc-500 block">금형 견적금액 (일회성 투자비)</span>
-                      <span className="text-[10px] text-zinc-400">금형 제작 및 사출 초기 투자비</span>
-                    </div>
-                    <div className="font-mono font-bold text-sky-700 dark:text-sky-400 text-sm">
-                      {selectedItem.moldEstimateWon.toLocaleString()}원
-                    </div>
-                  </div>
+                {!isEditingPricing ? (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      {/* 금형 견적 금액 (일회성 투자비) */}
+                      <div className="p-2.5 rounded bg-sky-50/50 dark:bg-zinc-800 border border-sky-100 dark:border-zinc-700 flex items-center justify-between">
+                        <div>
+                          <span className="text-[10px] font-bold text-zinc-500 block">금형 견적금액 (일회성 투자비)</span>
+                          <span className="text-[10px] text-zinc-400">금형 제작 및 사출 초기 투자비</span>
+                        </div>
+                        <div className="font-mono font-bold text-sky-700 dark:text-sky-400 text-sm">
+                          {selectedItem.moldEstimateWon.toLocaleString()}원
+                        </div>
+                      </div>
 
-                  {/* 대표 사출단가 */}
-                  <div className="p-2.5 rounded bg-emerald-50/50 dark:bg-zinc-800 border border-emerald-100 dark:border-zinc-700 flex items-center justify-between">
-                    <div>
-                      <span className="text-[10px] font-bold text-zinc-500 block">사출 부품 개당 단가 (EA)</span>
-                      <span className="text-[10px] text-zinc-400">
-                        {selectedItem.partPriceItems && selectedItem.partPriceItems.length > 1 ? "LH/RH 패밀리 개별 단가 적용" : "단일 부품 기준 단가"}
-                      </span>
+                      {/* 대표 사출단가 */}
+                      <div className="p-2.5 rounded bg-emerald-50/50 dark:bg-zinc-800 border border-emerald-100 dark:border-zinc-700 flex items-center justify-between">
+                        <div>
+                          <span className="text-[10px] font-bold text-zinc-500 block">사출 부품 개당 단가 (EA)</span>
+                          <span className="text-[10px] text-zinc-400">
+                            {selectedItem.partPriceItems && selectedItem.partPriceItems.length > 1 ? "LH/RH 패밀리 개별 단가 적용" : "단일 부품 기준 단가"}
+                          </span>
+                        </div>
+                        <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400 text-sm">
+                          {(selectedItem.partUnitPriceWon ?? 0).toLocaleString()}원
+                        </div>
+                      </div>
                     </div>
-                    <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400 text-sm">
-                      {(selectedItem.partUnitPriceWon ?? 0).toLocaleString()}원
-                    </div>
-                  </div>
-                </div>
 
-                {/* 부품별 개별 단가 상세 리스트 */}
-                {selectedItem.partPriceItems && selectedItem.partPriceItems.length > 0 && (
-                  <div className="border rounded overflow-hidden">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead className="bg-zinc-50 dark:bg-zinc-800 text-zinc-500 text-[10px] font-bold border-b">
-                        <tr>
-                          <th className="py-1.5 px-2.5 w-16 text-center">구분</th>
-                          <th className="py-1.5 px-2.5">부품명 (Part Name)</th>
-                          <th className="py-1.5 px-2.5">품번 (Part No)</th>
-                          <th className="py-1.5 px-2.5 text-right">개당 견적단가 (EA)</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                        {selectedItem.partPriceItems.map((part, pIdx) => {
-                          const partSide = part.side || (part as any).type?.replace(/\s*\(.*\)/, "") || "공용";
-                          const partPrice = typeof part.unitPriceWon === "number" ? part.unitPriceWon : (Number((part as any).price) || 0);
-                          const partKey = part.id || `detail-part-${pIdx}`;
-                          return (
-                            <tr key={partKey} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/40">
-                              <td className="py-1.5 px-2.5 text-center">
-                                <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold ${
-                                  partSide === "LH"
-                                    ? "bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 border border-purple-200"
-                                    : partSide === "RH"
-                                    ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-200"
-                                    : "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-                                }`}>
-                                  {partSide}
-                                </span>
+                    {/* 부품별 개별 단가 상세 리스트 */}
+                    {selectedItem.partPriceItems && selectedItem.partPriceItems.length > 0 && (
+                      <div className="border rounded overflow-hidden">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead className="bg-zinc-50 dark:bg-zinc-800 text-zinc-500 text-[10px] font-bold border-b">
+                            <tr>
+                              <th className="py-1.5 px-2.5 w-16 text-center">구분</th>
+                              <th className="py-1.5 px-2.5">부품명 (Part Name)</th>
+                              <th className="py-1.5 px-2.5">품번 (Part No)</th>
+                              <th className="py-1.5 px-2.5 text-right">개당 견적단가 (EA)</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                            {selectedItem.partPriceItems.map((part, pIdx) => {
+                              const partSide = part.side || (part as any).type?.replace(/\s*\(.*\)/, "") || "공용";
+                              const partPrice = typeof part.unitPriceWon === "number" ? part.unitPriceWon : (Number((part as any).price) || 0);
+                              const partKey = part.id || `detail-part-${pIdx}`;
+                              return (
+                                <tr key={partKey} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/40">
+                                  <td className="py-1.5 px-2.5 text-center">
+                                    <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold ${
+                                      partSide === "LH"
+                                        ? "bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 border border-purple-200"
+                                        : partSide === "RH"
+                                        ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-200"
+                                        : "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                                    }`}>
+                                      {partSide}
+                                    </span>
+                                  </td>
+                                  <td className="py-1.5 px-2.5 font-medium text-zinc-800 dark:text-zinc-200">
+                                    {part.partName || (part as any).name || "-"}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 font-mono text-[11px] text-zinc-500">
+                                    {part.partNo || "-"}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                    {partPrice > 0 ? `${partPrice.toLocaleString()}원` : "-"}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex flex-col gap-2.5 p-2.5 rounded-md bg-purple-50/40 dark:bg-zinc-800/50 border border-purple-200 dark:border-purple-800">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                      <div className="p-2 rounded bg-white dark:bg-zinc-900 border border-sky-200">
+                        <label className="text-[10px] font-bold text-sky-700 block mb-1">
+                          금형 견적금액 (일회성 투자비, 원)
+                        </label>
+                        <CurrencyInput
+                          value={editPricingMoldWon}
+                          onChange={(val) => setEditPricingMoldWon(val)}
+                          className="h-7 text-xs font-mono font-bold text-sky-700"
+                        />
+                      </div>
+                      <div className="p-2 rounded bg-white dark:bg-zinc-900 border border-emerald-200">
+                        <label className="text-[10px] font-bold text-emerald-700 block mb-1">
+                          대표 사출 부품 개당 단가 (원/EA)
+                        </label>
+                        <CurrencyInput
+                          value={editPricingUnitWon}
+                          onChange={(val) => setEditPricingUnitWon(val)}
+                          className="h-7 text-xs font-mono font-bold text-emerald-700"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="border rounded overflow-hidden bg-white dark:bg-zinc-900">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="bg-zinc-50 dark:bg-zinc-800 text-zinc-500 text-[10px] font-bold border-b">
+                          <tr>
+                            <th className="py-1.5 px-2 w-20 text-center">구분</th>
+                            <th className="py-1.5 px-2">부품명 (Part Name)</th>
+                            <th className="py-1.5 px-2 w-36">품번 (Part No)</th>
+                            <th className="py-1.5 px-2 w-32 text-right">개당 견적단가 (EA)</th>
+                            <th className="py-1.5 px-2 w-10 text-center">삭제</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                          {editPricingParts.map((part) => (
+                            <tr key={part.id}>
+                              <td className="p-1.5 text-center">
+                                <select
+                                  value={part.side}
+                                  onChange={(e) =>
+                                    handleChangeEditPartRow(
+                                      part.id,
+                                      "side",
+                                      e.target.value as QuotationPartPriceItem["side"]
+                                    )
+                                  }
+                                  className="h-7 w-full rounded border bg-white dark:bg-zinc-900 px-1 text-[11px] font-bold"
+                                >
+                                  <option value="LH">LH</option>
+                                  <option value="RH">RH</option>
+                                  <option value="공용">공용</option>
+                                  <option value="기타">기타</option>
+                                </select>
                               </td>
-                              <td className="py-1.5 px-2.5 font-medium text-zinc-800 dark:text-zinc-200">
-                                {part.partName || (part as any).name || "-"}
+                              <td className="p-1.5">
+                                <Input
+                                  value={part.partName}
+                                  onChange={(e) => handleChangeEditPartRow(part.id, "partName", e.target.value)}
+                                  placeholder="부품명 입력"
+                                  className="h-7 text-xs"
+                                />
                               </td>
-                              <td className="py-1.5 px-2.5 font-mono text-[11px] text-zinc-500">
-                                {part.partNo || "-"}
+                              <td className="p-1.5">
+                                <Input
+                                  value={part.partNo || ""}
+                                  onChange={(e) => handleChangeEditPartRow(part.id, "partNo", e.target.value)}
+                                  placeholder="품번 입력"
+                                  className="h-7 text-xs font-mono"
+                                />
                               </td>
-                              <td className="py-1.5 px-2.5 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                                {partPrice > 0 ? `${partPrice.toLocaleString()}원` : "-"}
+                              <td className="p-1.5">
+                                <CurrencyInput
+                                  value={part.unitPriceWon}
+                                  onChange={(val) => handleChangeEditPartRow(part.id, "unitPriceWon", val)}
+                                  className="h-7 text-xs font-mono font-bold text-right text-emerald-700"
+                                />
+                              </td>
+                              <td className="p-1.5 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveEditPartRow(part.id)}
+                                  className="text-rose-500 hover:text-rose-700 p-1"
+                                  title="행 삭제"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
                               </td>
                             </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2394,6 +3926,22 @@ export default function QuotationPage() {
                     className="h-6 text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
                   >
                     수주 확정 (계약완료)
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      if (
+                        confirm(
+                          `[수주 불발 처리 확인]\n\n견적 [${selectedItem.quotationNo}] 건을 '수주 불발 (실주/미체결)' 상태로 전환하시겠습니까?`
+                        )
+                      ) {
+                        handleUpdateStatus(selectedItem.id, "실주/미체결");
+                      }
+                    }}
+                    size="xs"
+                    variant="outline"
+                    className="h-6 text-[10px] border-rose-400 text-rose-700 bg-rose-50 hover:bg-rose-100 font-bold"
+                  >
+                    수주 불발 (실주/미체결)
                   </Button>
                 </div>
               </div>

@@ -111,15 +111,25 @@ export default function VendorMoldProjectsPage() {
     }, 4000);
   };
 
-  // 협력사 이름 정규화 유틸리티 ((주), 주식회사, 공백 제거 후 비교)
+  // 협력사 이름 정규화 유틸리티 (괄호 문구, (주), 주식회사, 공백 제거 + 영문 동의어 매칭)
   const cleanVendorName = (name?: string) => {
-    return (name || "").replace(/\(주\)|주식회사|\s/g, "").trim().toLowerCase();
+    return (name || "")
+      .replace(/\([^)]*\)/g, "")
+      .replace(/주식회사|\s/g, "")
+      .trim()
+      .toLowerCase();
   };
 
   const isMatchingVendor = (projectVendor?: string, targetVendor?: string) => {
     const pClean = cleanVendorName(projectVendor);
     const tClean = cleanVendorName(targetVendor);
     if (!pClean || !tClean) return false;
+    if ((pClean.includes("우성") || pClean.includes("woosung")) && (tClean.includes("우성") || tClean.includes("woosung"))) {
+      return true;
+    }
+    if ((pClean.includes("대한") || pClean.includes("daehan")) && (tClean.includes("대한") || tClean.includes("daehan"))) {
+      return true;
+    }
     return pClean === tClean || pClean.includes(tClean) || tClean.includes(pClean);
   };
 
@@ -586,7 +596,7 @@ export default function VendorMoldProjectsPage() {
                       <span className="text-purple-800 dark:text-purple-200 font-bold">금형 출고 납기:</span> 
                       <b className="ml-1 text-purple-900 dark:text-purple-100 font-mono font-extrabold">{selectedProject.moldDeliveryDate || "-"}</b>
                     </div>
-                    <div><span className="text-zinc-500">목표 양산납품(PPAP):</span> <b className="ml-1 font-mono text-amber-600 font-bold">{selectedProject.targetMassDate || "-"}</b></div>
+                    <div><span className="text-zinc-500">목표 양산승인(PPAP):</span> <b className="ml-1 font-mono text-amber-600 font-bold">{selectedProject.targetMassDate || "-"}</b></div>
                     <div><span className="text-zinc-500">양산시작일:</span> <b className="ml-1 font-mono text-emerald-600 font-bold">{selectedProject.massStartDate || "-"}</b></div>
                     <div><span className="text-zinc-500">현재 육성차수:</span> <b className="ml-1 font-mono text-zinc-800 dark:text-zinc-200 font-bold">{selectedProject.trialDegree || "T1 대기"}</b></div>
                   </div>
@@ -887,7 +897,7 @@ export default function VendorMoldProjectsPage() {
                   <div><span className="text-zinc-500">현재 육성차수:</span> <b className="font-mono text-zinc-800 dark:text-zinc-200 font-bold ml-1">{curProject.trialDegree || "T1 대기"}</b></div>
                   <div><span className="text-zinc-500">목표 T1 일정:</span> <b className="font-mono text-zinc-700 dark:text-zinc-300 ml-1">{curProject.targetT1Date || "-"}</b></div>
                   <div><span className="text-zinc-500">금형 출고 납기:</span> <b className="font-mono text-purple-700 dark:text-purple-300 font-bold ml-1">{curProject.moldDeliveryDate || "-"}</b></div>
-                  <div><span className="text-zinc-500">목표 양산납품:</span> <b className="font-mono text-amber-600 ml-1">{curProject.targetMassDate || "-"}</b></div>
+                  <div><span className="text-zinc-500">목표 양산승인(PPAP):</span> <b className="font-mono text-amber-600 ml-1">{curProject.targetMassDate || "-"}</b></div>
                 </div>
 
                 {/* 8대 생산 기술 정보 & 시사출 Plan vs Actual */}

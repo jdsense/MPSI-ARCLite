@@ -20,6 +20,7 @@ export default function PermissionManagementPage() {
   const {
     roles,
     menuPermissions,
+    isSyncing,
     updateRoleFlag,
     setAllPermissionsForRole,
     toggleColumnForRole,
@@ -27,9 +28,9 @@ export default function PermissionManagementPage() {
     updateRole,
     deleteRole,
     addCustomMenu,
-    deleteMenu,
-    saveRoles,
-    savePermissions,
+    deleteMenus,
+    saveAllToDB,
+    reloadFromDB,
   } = usePermissionStore();
 
   // 현재 선택된 권한 ID
@@ -96,11 +97,14 @@ export default function PermissionManagementPage() {
     toggleColumnForRole(selectedRole.id, flag, !allChecked);
   };
 
-  // 저장 알림
-  const handleSaveAll = () => {
-    saveRoles();
-    savePermissions();
-    alert(`[${selectedRole.name}]의 메뉴 권한 설정이 브라우저 스토리지 및 시스템에 영구 저장되었습니다.`);
+  // DB 영구 저장
+  const handleSaveAll = async () => {
+    const ok = await saveAllToDB();
+    if (ok) {
+      alert(`[${selectedRole.name}]의 메뉴 권한 설정이 PostgreSQL DB에 영구 저장되었습니다.\n모든 계정(MPSI·우성·뉴몰드)에 실시간 반영됩니다.`);
+    } else {
+      alert(`DB 저장 중 오류가 발생했습니다. 브라우저 스토리지에는 임시 반영되었습니다.`);
+    }
   };
 
   // 신규 권한 등록
@@ -155,14 +159,14 @@ export default function PermissionManagementPage() {
     setNewMenuForm({ groupNm: "기초정보", screenId: "", screenName: "", url: "" });
   };
 
-  // 선택된 메뉴 일괄 삭제
+  // 선택된 메뉴 일괄 삭제 (다중 선택 시 한 번에 DB 반영)
   const handleDeleteSelectedMenus = () => {
     if (selectedMenuIds.length === 0) {
       alert("삭제할 화면 행을 체크해주세요.");
       return;
     }
     if (confirm(`선택한 ${selectedMenuIds.length}개 화면을 메뉴 권한 목록에서 삭제하시겠습니까?`)) {
-      selectedMenuIds.forEach((id) => deleteMenu(id));
+      deleteMenus(selectedMenuIds);
       setSelectedMenuIds([]);
     }
   };
@@ -389,9 +393,13 @@ export default function PermissionManagementPage() {
                   <Trash2 className="h-3 w-3" />
                   삭제
                 </Button>
-                <Button size="xs" variant="outline" className="h-6 px-2.5 text-[10px] font-bold bg-sky-600 text-white hover:bg-sky-700 border-sky-600" onClick={handleSaveAll}>
+                <Button size="xs" variant="outline" className="h-6 px-2 text-[10px] text-zinc-600" disabled={isSyncing} onClick={() => reloadFromDB()}>
+                  <RefreshCw className={`h-3 w-3 ${isSyncing ? "animate-spin" : ""}`} />
+                  DB 동기화
+                </Button>
+                <Button size="xs" variant="outline" className="h-6 px-2.5 text-[10px] font-bold bg-sky-600 text-white hover:bg-sky-700 border-sky-600" disabled={isSyncing} onClick={handleSaveAll}>
                   <Save className="h-3 w-3" />
-                  저장
+                  {isSyncing ? "저장 중..." : "저장"}
                 </Button>
               </div>
             </div>
@@ -565,7 +573,7 @@ export default function PermissionManagementPage() {
 
             <div className="flex items-center justify-between px-3 py-1.5 bg-zinc-50 dark:bg-zinc-800/40 border-t text-[11px] text-zinc-500">
               <span className="text-[10px] text-zinc-400">
-                * 체크박스 변경 시 즉시 반영되며, [저장] 클릭 시 전체 역할 매트릭스가 브라우저 스토리지에 영구 보존됩니다.
+                * 체크박스 변경 및 [저장] 시 PostgreSQL DB에 영구 반영되어 모든 계정(MPSI·우성·뉴몰드)에 실시간 적용됩니다.
               </span>
               <span>총 <b className="font-bold text-zinc-800 dark:text-zinc-200">{filteredMenus.length}</b> 건</span>
             </div>

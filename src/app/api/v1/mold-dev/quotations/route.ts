@@ -147,76 +147,166 @@ async function saveQuotationItem(item: any): Promise<MoldDevEstimateItem> {
       ? (item.submittedDate && String(item.submittedDate).trim() !== '' ? item.submittedDate : submissionDate)
       : null;
 
-  const insertSql = `
-    INSERT INTO "MpsiMoldQuotation" (
-      "QuotationID",
-      "ProjectID",
-      "EstimateNumber",
-      "MoldVendorID",
-      "MaterialCost",
-      "MachiningCost",
-      "DesignCost",
-      "ManagementCost",
-      "TotalQuotationAmount",
-      "FinalNegotiatedAmount",
-      "TargetMoldDays",
-      "QuotationStatus",
-      "SubmissionDate",
-      "ConfirmedDate",
-      "CreatorID",
-      "CreationDateTime",
-      "ModifierID",
-      "ModificationDateTime",
-      "Note"
-    ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), $16, NOW(), $17
-    )
-    ON CONFLICT ("QuotationID") DO UPDATE SET
-      "ProjectID" = EXCLUDED."ProjectID",
-      "EstimateNumber" = EXCLUDED."EstimateNumber",
-      "MoldVendorID" = EXCLUDED."MoldVendorID",
-      "MaterialCost" = EXCLUDED."MaterialCost",
-      "MachiningCost" = EXCLUDED."MachiningCost",
-      "DesignCost" = EXCLUDED."DesignCost",
-      "ManagementCost" = EXCLUDED."ManagementCost",
-      "TotalQuotationAmount" = EXCLUDED."TotalQuotationAmount",
-      "FinalNegotiatedAmount" = EXCLUDED."FinalNegotiatedAmount",
-      "TargetMoldDays" = EXCLUDED."TargetMoldDays",
-      "QuotationStatus" = EXCLUDED."QuotationStatus",
-      "ConfirmedDate" = EXCLUDED."ConfirmedDate",
-      "ModifierID" = EXCLUDED."ModifierID",
-      "ModificationDateTime" = NOW(),
-      "Note" = EXCLUDED."Note"
-    RETURNING *;
-  `;
+  const projectKey = item.projectNo || item.officialProjectNo || item.estimateNo;
 
-  const params = [
-    item.estimateNo,                                    // $1 QuotationID
-    item.projectNo || item.estimateNo,                  // $2 ProjectID
-    item.officialProjectNo || item.estimateNo,          // $3 EstimateNumber
-    vendorId,                                           // $4 MoldVendorID
-    item.materialCostWon || 0,                          // $5 MaterialCost
-    item.processingCostWon || 0,                        // $6 MachiningCost
-    item.overheadProfitWon || 0,                        // $7 DesignCost
-    item.specialSpecWon || 0,                           // $8 ManagementCost
-    item.quoteAmountWon || 0,                           // $9 TotalQuotationAmount
-    item.targetBudgetWon || null,                       // $10 FinalNegotiatedAmount
-    item.targetMfgDays || 40,                           // $11 TargetMoldDays
-    item.status || '견적요청',                          // $12 QuotationStatus
-    submissionDate,                                     // $13 SubmissionDate
-    confirmedDate,                                      // $14 ConfirmedDate
-    'MPSI_HQ',                                          // $15 CreatorID
-    'MPSI_HQ',                                          // $16 ModifierID
-    JSON.stringify(notePayload),                        // $17 Note
-  ];
+  // [F-6] 동일 프로젝트(ProjectID)에 사전검토 등으로 생성된 견적 행이 이미 있으면 중복 INSERT 대신 해당 행을 UPDATE (기존 회신/이력 보존)
+  const existingByProject = await query(
+    `SELECT "QuotationSequenceNo", "QuotationID", "Note", "TargetMoldDays"
+     FROM "MpsiMoldQuotation"
+     WHERE "QuotationID" = $1 OR "ProjectID" = $2
+     ORDER BY "QuotationSequenceNo" DESC
+     LIMIT 1`,
+    [item.estimateNo, projectKey]
+  );
 
-  const res = await query(insertSql, params);
+  let res;
+  if (existingByProject.rows.length > 0) {
+    const existingRow = existingByProject.rows[0];
+    let prevNote: any = {};
+    try {
+      prevNote = existingRow.Note
+        ? (typeof existingRow.Note === 'string' ? JSON.parse(existingRow.Note) : existingRow.Note)
+        : {};
+    } catch {}
+
+    const mergedNotePayload = {
+      ...prevNote,
+      ...notePayload,
+      vendorQuotes:
+        notePayload.vendorQuotes && notePayload.vendorQuotes.length > 0
+          ? notePayload.vendorQuotes
+          : prevNote.vendorQuotes || [],
+      specDocuments:
+        notePayload.specDocuments && notePayload.specDocuments.length > 0
+          ? notePayload.specDocuments
+          : prevNote.specDocuments || [],
+      submissionHistory:
+        notePayload.submissionHistory && notePayload.submissionHistory.length > 0
+          ? notePayload.submissionHistory
+          : prevNote.submissionHistory || [],
+      memos:
+        notePayload.memos && notePayload.memos.length > 0
+          ? notePayload.memos
+          : prevNote.memos || [],
+      targetMfgDays:
+        Number(item.targetMfgDays) > 0
+          ? Number(item.targetMfgDays)
+          : Number(prevNote.targetMfgDays) || Number(existingRow.TargetMoldDays) || 40,
+    };
+
+    const resolvedTargetDays = mergedNotePayload.targetMfgDays;
+    res = await query(
+      `UPDATE "MpsiMoldQuotation"
+       SET "QuotationID" = $1,
+           "ProjectID" = $2,
+           "EstimateNumber" = $3,
+           "MoldVendorID" = $4,
+           "MaterialCost" = $5,
+           "MachiningCost" = $6,
+           "DesignCost" = $7,
+           "ManagementCost" = $8,
+           "TotalQuotationAmount" = $9,
+           "FinalNegotiatedAmount" = $10,
+           "TargetMoldDays" = $11,
+           "QuotationStatus" = $12,
+           "ConfirmedDate" = $13,
+           "ModifierID" = $14,
+           "ModificationDateTime" = NOW(),
+           "Note" = $15
+       WHERE "QuotationSequenceNo" = $16
+       RETURNING *;`,
+      [
+        item.estimateNo,
+        projectKey,
+        item.officialProjectNo || projectKey,
+        vendorId,
+        item.materialCostWon || 0,
+        item.processingCostWon || 0,
+        item.overheadProfitWon || 0,
+        item.specialSpecWon || 0,
+        item.quoteAmountWon || 0,
+        item.targetBudgetWon || null,
+        resolvedTargetDays,
+        item.status || '견적요청',
+        confirmedDate,
+        'MPSI_HQ',
+        JSON.stringify(mergedNotePayload),
+        existingRow.QuotationSequenceNo,
+      ]
+    );
+  } else {
+    const insertSql = `
+      INSERT INTO "MpsiMoldQuotation" (
+        "QuotationID",
+        "ProjectID",
+        "EstimateNumber",
+        "MoldVendorID",
+        "MaterialCost",
+        "MachiningCost",
+        "DesignCost",
+        "ManagementCost",
+        "TotalQuotationAmount",
+        "FinalNegotiatedAmount",
+        "TargetMoldDays",
+        "QuotationStatus",
+        "SubmissionDate",
+        "ConfirmedDate",
+        "CreatorID",
+        "CreationDateTime",
+        "ModifierID",
+        "ModificationDateTime",
+        "Note"
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), $16, NOW(), $17
+      )
+      ON CONFLICT ("QuotationID") DO UPDATE SET
+        "ProjectID" = EXCLUDED."ProjectID",
+        "EstimateNumber" = EXCLUDED."EstimateNumber",
+        "MoldVendorID" = EXCLUDED."MoldVendorID",
+        "MaterialCost" = EXCLUDED."MaterialCost",
+        "MachiningCost" = EXCLUDED."MachiningCost",
+        "DesignCost" = EXCLUDED."DesignCost",
+        "ManagementCost" = EXCLUDED."ManagementCost",
+        "TotalQuotationAmount" = EXCLUDED."TotalQuotationAmount",
+        "FinalNegotiatedAmount" = EXCLUDED."FinalNegotiatedAmount",
+        "TargetMoldDays" = EXCLUDED."TargetMoldDays",
+        "QuotationStatus" = EXCLUDED."QuotationStatus",
+        "ConfirmedDate" = EXCLUDED."ConfirmedDate",
+        "ModifierID" = EXCLUDED."ModifierID",
+        "ModificationDateTime" = NOW(),
+        "Note" = EXCLUDED."Note"
+      RETURNING *;
+    `;
+
+    const params = [
+      item.estimateNo,                                    // $1 QuotationID
+      projectKey,                                         // $2 ProjectID
+      item.officialProjectNo || projectKey,               // $3 EstimateNumber
+      vendorId,                                           // $4 MoldVendorID
+      item.materialCostWon || 0,                          // $5 MaterialCost
+      item.processingCostWon || 0,                        // $6 MachiningCost
+      item.overheadProfitWon || 0,                        // $7 DesignCost
+      item.specialSpecWon || 0,                           // $8 ManagementCost
+      item.quoteAmountWon || 0,                           // $9 TotalQuotationAmount
+      item.targetBudgetWon || null,                       // $10 FinalNegotiatedAmount
+      Number(item.targetMfgDays) > 0 ? Number(item.targetMfgDays) : 40, // $11 TargetMoldDays
+      item.status || '견적요청',                          // $12 QuotationStatus
+      submissionDate,                                     // $13 SubmissionDate
+      confirmedDate,                                      // $14 ConfirmedDate
+      'MPSI_HQ',                                          // $15 CreatorID
+      'MPSI_HQ',                                          // $16 ModifierID
+      JSON.stringify(notePayload),                        // $17 Note
+    ];
+
+    res = await query(insertSql, params);
+  }
+
   const targetPjtNo = item.officialProjectNo || item.projectNo || '';
   if (targetPjtNo) {
     await syncDownstreamToProjectMaster(targetPjtNo, {
       targetT1Date: notePayload.targetT1Date || undefined,
       moldDeliveryDate: notePayload.moldDeliveryDate || undefined,
-      targetMoldDays: notePayload.targetMfgDays || undefined,
+      targetMoldDays: Number(item.targetMfgDays) > 0 ? Number(item.targetMfgDays) : undefined,
       cavity: notePayload.cavity || undefined,
       moldMaterial: notePayload.moldMaterial || notePayload.moldSteel || undefined,
       resinSpec: notePayload.resin || undefined,
@@ -369,7 +459,11 @@ export async function PUT(request: NextRequest) {
     const managementCost = body.specialSpecWon !== undefined ? body.specialSpecWon : row.ManagementCost;
     const quoteAmount = body.quoteAmountWon !== undefined ? body.quoteAmountWon : row.TotalQuotationAmount;
     const finalAmount = body.targetBudgetWon !== undefined ? body.targetBudgetWon : row.FinalNegotiatedAmount;
-    const targetDays = body.availableMfgDays || body.targetMfgDays || row.TargetMoldDays;
+    // [F-4] 목표 제작일수(targetMfgDays)는 MPSI 목표치로 보존 (협력사 제출 가능일수 availableMfgDays로 덮어쓰지 않음)
+    const targetDays =
+      body.targetMfgDays && Number(body.targetMfgDays) > 0
+        ? Number(body.targetMfgDays)
+        : Number(row.TargetMoldDays) || Number(note.targetMfgDays) || 40;
     const vendorId = body.selectedVendorName || body.vendorName || row.MoldVendorID;
     const confirmedDate =
       status === '수주확정'
@@ -417,7 +511,7 @@ export async function PUT(request: NextRequest) {
       await syncDownstreamToProjectMaster(targetPjtId, {
         targetT1Date: updatedNote.targetT1Date || undefined,
         moldDeliveryDate: updatedNote.moldDeliveryDate || undefined,
-        targetMoldDays: targetDays || updatedNote.targetMfgDays || undefined,
+        targetMoldDays: (body.targetMfgDays && Number(body.targetMfgDays) > 0) ? Number(body.targetMfgDays) : undefined,
         cavity: updatedNote.cavity || undefined,
         moldMaterial: updatedNote.moldMaterial || updatedNote.moldSteel || undefined,
         resinSpec: updatedNote.resin || undefined,
@@ -430,11 +524,13 @@ export async function PUT(request: NextRequest) {
     // 수주 확정 시 ProjectMaster 및 MpsiMoldDesign 동기화
     if (status === '수주확정' && row.ProjectID) {
       try {
+        // ProjectMaster는 위 syncDownstreamToProjectMaster에서 Note.currentStep/moldVendor 동기화 완료
+        // 추가로 MpsiMoldDesign(제품검토 및 금형설계 관리대장)으로 자동 등재
         await query(
           `UPDATE "ProjectMaster" 
-           SET "ResponsibleDepartmentID" = $1, "CurrentProcessStage" = '1', "ModificationDateTime" = NOW() 
-           WHERE "ProjectID" = $2`,
-          [vendorId, row.ProjectID]
+           SET "ModificationDateTime" = NOW() 
+           WHERE "ProjectID" = $1`,
+          [row.ProjectID]
         );
 
         // MpsiMoldDesign(제품검토 및 금형설계 관리대장)으로 자동 등재

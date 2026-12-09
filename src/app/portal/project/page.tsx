@@ -107,9 +107,9 @@ export default function ProjectStatus13StepsPage() {
   const [dbMoldVendors, setDbMoldVendors] = useState<DbVendorOption[]>([]);
   const [dbMassVendors, setDbMassVendors] = useState<DbVendorOption[]>([]);
 
-  useEffect(() => {
-    // 1. 기초정보 등록 품목 DB 연동
-    fetch("/api/v1/basic-info/items")
+  // 기초정보 등록 품목 실시간 DB 재조회 함수 (캐시 방지)
+  const reloadRegisteredItems = React.useCallback(() => {
+    fetch(`/api/v1/basic-info/items?t=${Date.now()}`, { cache: "no-store" })
       .then((res) => res.json())
       .then((json) => {
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
@@ -126,9 +126,14 @@ export default function ProjectStatus13StepsPage() {
         }
       })
       .catch((err) => console.error("Failed to load basic-info items:", err));
+  }, []);
+
+  useEffect(() => {
+    // 1. 기초정보 등록 품목 DB 연동
+    reloadRegisteredItems();
 
     // 2. 실제 협력업체(외주업체) DB 연동
-    fetch("/api/v1/basic-info/vendors")
+    fetch(`/api/v1/basic-info/vendors?t=${Date.now()}`, { cache: "no-store" })
       .then((res) => res.json())
       .then((json) => {
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
@@ -744,11 +749,13 @@ export default function ProjectStatus13StepsPage() {
       trialDegree: "T1 대기",
     });
     setSelectedItemCode("");
+    reloadRegisteredItems();
     setIsNewProjectModalOpen(true);
   };
 
   // 원청사 견적 승격 건 생산 및 외주업체 등록 모달 열기 핸들러
   const handleOpenPromotedRegisterModal = (row: ProjectItem) => {
+    reloadRegisteredItems();
     if (isSupersededRevision(row)) {
       showToast(`설계변경으로 인해 이력 전환된 기존 프로젝트(${row.changeType || "N001"})는 등록할 수 없습니다.`, "warning");
       return;
@@ -790,17 +797,27 @@ export default function ProjectStatus13StepsPage() {
       } catch (e) {}
     }
 
-    // 2) 기초정보 등록 품목(registeredItems)에서 제품명 매칭으로 품번 도출
+    // 2) 기초정보 등록 품목(registeredItems)에서 제품명 매칭으로 품번 도출 (1순위: 정확 일치, 2순위: 가장 긴 부분 일치)
     if (!targetPartNo && targetProductName) {
-      const matchedItem = registeredItems.find(
-        (it) =>
-          it.itemName === targetProductName ||
-          targetProductName.toLowerCase().includes(it.itemName.toLowerCase()) ||
-          it.itemName.toLowerCase().includes(targetProductName.toLowerCase())
+      const normTarget = targetProductName.trim().toLowerCase();
+      const exactMatched = registeredItems.find(
+        (it) => (it.itemName || "").trim().toLowerCase() === normTarget
       );
-      if (matchedItem) {
-        targetPartNo = matchedItem.itemCode;
-        matchedSpec = matchedItem.spec || "";
+      const partialMatched =
+        exactMatched ||
+        [...registeredItems]
+          .filter((it) => {
+            const normItem = (it.itemName || "").trim().toLowerCase();
+            return (
+              normItem.length >= 2 &&
+              (normTarget.includes(normItem) || normItem.includes(normTarget))
+            );
+          })
+          .sort((a, b) => (b.itemName || "").length - (a.itemName || "").length)[0];
+
+      if (partialMatched) {
+        targetPartNo = partialMatched.itemCode;
+        matchedSpec = partialMatched.spec || "";
       }
     }
 
@@ -2970,7 +2987,7 @@ export default function ProjectStatus13StepsPage() {
                         4. 사출양산 (Step 11~13)
                       </span>
                       <div className="flex items-center justify-between">
-                        <span className="text-xs text-zinc-600">외주/자체 양산납품</span>
+                        <span className="text-xs text-zinc-600">외주/자체 양산 승인(PPAP)</span>
                         <b className="text-base font-mono text-emerald-700">{summaryByGroup.group4}건</b>
                       </div>
                     </div>
@@ -3921,13 +3938,17 @@ export default function ProjectStatus13StepsPage() {
                     </div>
                   </div>
 
-                  {/* 5. 초기 진행 단계 */}
+                  {/* 5. 초기 진행 단계 (각 공정 승인/확인 자동 연동) */}
                   <div>
-                    <label className="block text-zinc-500 mb-1 font-bold">초기 진행 단계</label>
+                    <label className="block text-zinc-500 mb-1 font-bold flex items-center justify-between">
+                      <span>초기 진행 단계</span>
+                      <span className="text-[9.5px] font-medium text-sky-600">공정 승인 자동연동</span>
+                    </label>
                     <select
                       value={formState.currentStep !== undefined ? formState.currentStep : 0}
-                      onChange={(e) => setFormState({ ...formState, currentStep: Number(e.target.value) })}
-                      className="h-7 w-full rounded border bg-white px-2 text-xs font-bold"
+                      disabled
+                      title="각 공정 단계가 승인/확인되면 프로젝트 진행 공정 단계가 자동으로 연동 변동됩니다."
+                      className="h-7 w-full rounded border bg-zinc-100 dark:bg-zinc-800 px-2 text-xs font-bold text-zinc-700 dark:text-zinc-300 cursor-not-allowed"
                     >
                       {PROCESS_13_STEPS.map((s) => (
                         <option key={s.step} value={s.step}>Step {s.step}: {s.name}</option>
@@ -4531,15 +4552,17 @@ export default function ProjectStatus13StepsPage() {
                     </div>
                   </div>
 
-                  {/* 진행 공정 단계 */}
+                  {/* 진행 공정 단계 (하위 공정 승인/확인 시 자동 연동) */}
                   <div>
-                    <label className="block text-zinc-600 dark:text-zinc-400 mb-1 font-bold">
-                      진행 공정 단계
+                    <label className="block text-zinc-600 dark:text-zinc-400 mb-1 font-bold flex items-center justify-between">
+                      <span>진행 공정 단계</span>
+                      <span className="text-[9.5px] font-medium text-sky-600">승인/확인 자동연동</span>
                     </label>
                     <select
                       value={editFormState.currentStep !== undefined ? editFormState.currentStep : 1}
-                      onChange={(e) => setEditFormState({ ...editFormState, currentStep: Number(e.target.value) })}
-                      className="h-7 w-full rounded border bg-white dark:bg-zinc-900 px-2 text-xs font-bold text-sky-800"
+                      disabled
+                      title="각 공정 단계가 승인/확인되면 자동으로 연동 변동됩니다."
+                      className="h-7 w-full rounded border bg-zinc-100 dark:bg-zinc-800 px-2 text-xs font-bold text-sky-800 dark:text-sky-300 cursor-not-allowed"
                     >
                       {PROCESS_13_STEPS.map((s) => (
                         <option key={s.step} value={s.step}>

@@ -2,6 +2,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 const initialVendorsSeed = [
   {
     vendorCode: "C-HK-001",

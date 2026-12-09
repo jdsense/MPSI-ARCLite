@@ -260,7 +260,7 @@ export default function VendorMassProjectsPage() {
         </div>
 
         <div className="bg-white dark:bg-zinc-900 p-3 rounded-lg border shadow-2xs">
-          <span className="text-zinc-500 text-[11px]">양산 납품 완료 마감</span>
+          <span className="text-zinc-500 text-[11px]">양산 PPAP 승인 완료</span>
           <div className="flex items-center justify-between mt-1">
             <b className="text-lg font-mono text-emerald-600">{kpiCompleted}건</b>
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
@@ -313,7 +313,7 @@ export default function VendorMassProjectsPage() {
               className="h-7 rounded border bg-white dark:bg-zinc-900 px-2 text-xs font-medium"
             >
               <option value="updatedAt">최종 갱신일</option>
-              <option value="targetMassDate">목표 양산 납기</option>
+              <option value="targetMassDate">목표 양산승인(PPAP)</option>
               <option value="targetT1Date">T1 목표일</option>
             </select>
           </div>
@@ -961,7 +961,7 @@ export default function VendorMassProjectsPage() {
                   <div><span className="text-zinc-500">캐비티/재질:</span> <b className="text-zinc-700 dark:text-zinc-300 ml-1">{curProject.cavity} / {curProject.material || "NAK80"}</b></div>
                   <div><span className="text-zinc-500">현재 육성차수:</span> <b className="font-mono text-zinc-800 dark:text-zinc-200 font-bold ml-1">{curProject.trialDegree || "T1 대기"}</b></div>
                   <div><span className="text-zinc-500">목표 T1 일정:</span> <b className="font-mono text-zinc-700 dark:text-zinc-300 ml-1">{curProject.targetT1Date || "-"}</b></div>
-                  <div><span className="text-zinc-500">목표 양산납품:</span> <b className="font-mono text-amber-600 ml-1">{curProject.targetMassDate || "-"}</b></div>
+                  <div><span className="text-zinc-500">목표 양산승인(PPAP):</span> <b className="font-mono text-amber-600 ml-1">{curProject.targetMassDate || "-"}</b></div>
                 </div>
 
                 {/* 8대 생산 기술 정보 & 시사출 Plan vs Actual */}

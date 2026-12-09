@@ -121,13 +121,22 @@ export default function VendorMoldDesignPage() {
     }
   }, [designs]);
 
-  // 외주사 전용 프로젝트 필터링 (해당 외주사 배정 프로젝트)
+  // 외주사 전용 프로젝트 필터링 (해당 외주사 배정 프로젝트만 보안 격리 매칭)
+  const cleanVendorName = (name?: string) =>
+    (name || "").replace(/\([^)]*\)/g, "").replace(/주식회사|\s/g, "").trim().toLowerCase();
+
+  const isMatchingVendor = (vendorA?: string, vendorB?: string) => {
+    const a = cleanVendorName(vendorA);
+    const b = cleanVendorName(vendorB);
+    if (!a || !b) return false;
+    if ((a.includes("우성") || a.includes("woosung")) && (b.includes("우성") || b.includes("woosung"))) return true;
+    if ((a.includes("대한") || a.includes("daehan")) && (b.includes("대한") || b.includes("daehan"))) return true;
+    return a === b || a.includes(b) || b.includes(a);
+  };
+
   const vendorDesigns = designs.filter((item) => {
-    if (item.projectNo.startsWith("Q")) return false; // 정식 프로젝트 우선
-    const isMatched = item.moldVendor.includes(currentVendor) || 
-                      currentVendor.includes(item.moldVendor) ||
-                      item.moldVendor.includes("우성정공");
-    return isMatched;
+    if (!item.projectNo || item.projectNo.startsWith("Q")) return false; // 정식 프로젝트 우선
+    return isMatchingVendor(item.moldVendor, currentVendor);
   });
 
   // 검색 필터 적용

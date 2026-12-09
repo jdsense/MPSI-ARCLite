@@ -2,6 +2,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
+async function syncProjectMasterSequence() {
+  try {
+    await query(`
+      SELECT setval(
+        pg_get_serial_sequence('"ProjectMaster"', 'ProjectMasterSequenceNo'),
+        COALESCE((SELECT MAX("ProjectMasterSequenceNo") FROM "ProjectMaster"), 0) + 1,
+        false
+      )
+    `);
+  } catch (e) {
+    console.warn('[ProjectMaster] Sequence sync warning:', e);
+  }
+}
+
 // 초기 표준 시드 프로젝트 데이터 (제거됨 - 100% DB 실제 데이터만 취급)
 const initialProjectsSeed: any[] = [];
 
@@ -267,12 +284,13 @@ export async function GET(request: NextRequest) {
     for (const [pId, d] of Object.entries(designsByProject)) {
       if (!existingProjectIds.has(pId)) {
         try {
+          await syncProjectMasterSequence();
           const insertRes = await query(
             `INSERT INTO "ProjectMaster" (
-              "EnterpriseID", "ProjectID", "ProjectName", "ProjectStatusCode",
-              "ResponsibleDepartmentID", "CurrentProcessStage", "CreationDateTime", "ModificationDateTime", "Note"
+              "EnterpriseID", "SiteID", "PlantID", "ProjectID", "ProjectName", "ProjectStatusCode",
+              "ResponsibleDepartmentID", "UseIndicator", "CreationDateTime", "ModificationDateTime", "Note"
             ) VALUES (
-              $1, $2, $3, $4, $5, $6, NOW(), NOW(), $7
+              $1, 'SITE_01', 'PLANT_01', $2, $3, $4, $5, TRUE, NOW(), NOW(), $6
             ) RETURNING *;`,
             [
               enterpriseId,
@@ -280,9 +298,9 @@ export async function GET(request: NextRequest) {
               d.note.productName || d.note.projectName || pId,
               '진행중',
               d.note.moldVendor || '우성정공(주)',
-              d.note.currentStep || 1,
               JSON.stringify({
                 ...d.note,
+                currentStep: d.note.currentStep || 1,
                 isContractConfirmed: true,
                 quotationStatus: '수주확정',
               })
@@ -588,6 +606,7 @@ export async function GET(request: NextRequest) {
         '양산승인 사출(시양산)',
         '양산품질 검증',
         '양산 승인/납품시작',
+        '양산 PPAP 승인',
       ]);
       const cleanedStepNameCustom =
         finalStep > 0 &&
@@ -795,6 +814,7 @@ export async function POST(request: NextRequest) {
       JSON.stringify(fullDetails),                 // $19 Note (전체 실무 상세 속성 일체)
     ];
 
+    await syncProjectMasterSequence();
     const res = await query(insertSql, params);
 
     // MpsiProjectStage 테이블이 존재할 경우 공정 상태 동기화

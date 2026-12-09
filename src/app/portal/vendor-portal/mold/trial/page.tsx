@@ -176,18 +176,23 @@ export default function VendorMoldTrialPage() {
   const [currentUploadFinalKey, setCurrentUploadFinalKey] = useState<FinalDeliveryFile["key"] | null>(null);
   const [currentUploadFinalLabel, setCurrentUploadFinalLabel] = useState("");
 
-  // 외주사 전용 프로젝트 필터링 (Q 가견적 제외, 해당 외주사 배정 프로젝트)
-  const matchedVendorProjects = trials.filter((item) => {
-    if (item.projectNo.startsWith("Q")) return false;
-    const isMatched = item.moldVendor.includes(currentVendor) || 
-                      currentVendor.includes(item.moldVendor) ||
-                      item.moldVendor.includes("우성정공");
-    return isMatched;
-  });
+  // 외주사 전용 프로젝트 필터링 (Q 가견적 제외, 해당 외주사 배정 프로젝트만 보안 격리 노출)
+  const normalizeMoldVendor = (name?: string) =>
+    (name || "").replace(/\([^)]*\)/g, "").replace(/주식회사|\s/g, "").trim().toLowerCase();
 
-  const vendorProjects = matchedVendorProjects.length > 0 
-    ? matchedVendorProjects 
-    : trials.filter((item) => !item.projectNo.startsWith("Q"));
+  const isMatchingMoldVendor = (vendorA?: string, vendorB?: string) => {
+    const a = normalizeMoldVendor(vendorA);
+    const b = normalizeMoldVendor(vendorB);
+    if (!a || !b) return false;
+    if ((a.includes("우성") || a.includes("woosung")) && (b.includes("우성") || b.includes("woosung"))) return true;
+    if ((a.includes("대한") || a.includes("daehan")) && (b.includes("대한") || b.includes("daehan"))) return true;
+    return a === b || a.includes(b) || b.includes(a);
+  };
+
+  const vendorProjects = trials.filter((item) => {
+    if (!item.projectNo || item.projectNo.startsWith("Q")) return false;
+    return isMatchingMoldVendor(item.moldVendor, currentVendor);
+  });
 
   // 검색 필터 적용
   const filteredData = vendorProjects.filter((item) => {

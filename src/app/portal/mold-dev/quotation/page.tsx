@@ -362,8 +362,14 @@ export default function MoldDevQuotationPage() {
       // 4. 원판일체 / 코어삽입
       const coreStructure = (found as any).coreStructure || (found as any).moldStructure || "코어삽입형";
 
-      // 5. 금형 코어 강재 및 원판 재질 추출
-      let coreSteel = (found as any).moldSteel || (found as any).moldMaterial || rfq.moldSteel || "";
+      // 5. 금형 코어 강재 및 원판 재질 추출 (프로젝트 등록 시 입력한 금형 소재 우선 직접 연동)
+      let coreSteel = String(
+        (found as any).moldMaterial ||
+        (found as any).moldSteel ||
+        rfq.moldMaterial ||
+        rfq.moldSteel ||
+        ""
+      ).trim();
       if (!coreSteel || coreSteel === "11") {
         if (found.material) {
           const parts = found.material.split("/");
@@ -380,7 +386,8 @@ export default function MoldDevQuotationPage() {
       if (!coreSteel || coreSteel === "11") {
         coreSteel = "NAK80";
       }
-      const moldMaterial = `상하원판: S55C / 메인코어: ${coreSteel}`;
+      // 프로젝트에서 입력한 재질(예: HP4MA)이 잘리지 않고 그대로 연동 표시되도록 직접 반영
+      const moldMaterial = coreSteel;
 
       // 6. 캐비티
       let cavity = rfq.cavity || found.cavity || "";
@@ -514,7 +521,7 @@ export default function MoldDevQuotationPage() {
   };
 
   // 신규 금형 견적 의뢰 등록 저장
-  const handleSaveNew = () => {
+  const handleSaveNew = async () => {
     if (!selectedProjectNo || !newForm.projectNo) {
       alert("견적을 진행할 대상 프로젝트를 선택해주세요.");
       return;
@@ -597,6 +604,27 @@ export default function MoldDevQuotationPage() {
       specDocuments: specDocs,
       memos: []
     });
+
+    // 외주제작 견적요청 발송 시 지정된 금형 협력사(우성정공 등)로 실시간 알림 발송 (상단 빨간 배지 및 알림 로그 기록)
+    if (newForm.productionType === "OUTSOURCING") {
+      const targetVendors = newForm.assignedVendors.includes("전체 업체")
+        ? [undefined]
+        : newForm.assignedVendors.length > 0
+        ? newForm.assignedVendors
+        : [undefined];
+
+      for (const targetVendor of targetVendors) {
+        await sendAppNotification({
+          menuName: "금형 견적 관리",
+          menuPath: "/portal/vendor-portal/mold/quotation",
+          senderCompany: "MPSI",
+          content: `[${newForm.projectNo}] ${newForm.productName.trim()} 신규 금형 견적 요청이 수신되었습니다. (목표 제작일수: ${newForm.targetMfgDays || 45}일)`,
+          projectId: newForm.projectNo,
+          targetRole: "VENDOR_MOLD",
+          targetVendorName: targetVendor,
+        });
+      }
+    }
 
     setIsNewModalOpen(false);
     setSelectedProjectNo("");

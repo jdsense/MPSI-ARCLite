@@ -467,13 +467,6 @@ export async function PUT(request: NextRequest) {
         stageNum = 4;
       }
 
-      await query(
-        `UPDATE "ProjectMaster" 
-         SET "CurrentProcessStage" = GREATEST("CurrentProcessStage", $2::INT), 
-             "LastUpdateDateTime" = NOW() 
-         WHERE "ProjectID" = $1`,
-        [designId, stageNum]
-      );
       await syncDownstreamToProjectMaster(designId, {
         targetT1Date: updatedNote.targetT1Date || undefined,
         moldDeliveryDate: updatedNote.moldDeliveryDate || undefined,

@@ -7,6 +7,9 @@ import {
 } from "@/lib/mass-ppap-store";
 import { syncDownstreamToProjectMaster } from "@/lib/project-master-sync";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 async function ensureTableInitialized() {
   await query(`
     CREATE TABLE IF NOT EXISTS "MpsiMassPpap" (

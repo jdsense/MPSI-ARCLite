@@ -319,6 +319,7 @@ async function saveSingleQuotation(body: MassProductionEstimateItem): Promise<Ma
       resinSpec: body.resinSpec,
       machineTon: body.machineTonnage || anyBody.machineTon,
       partNo: anyBody.partNo,
+      currentStep: (body.status === "양산계약확정" || body.status === "단가합의완료" || (body.status as string) === "수주확정") ? 11 : undefined,
     });
   } catch (syncErr) {
     console.warn("[syncDownstreamToProjectMaster warning]", syncErr);

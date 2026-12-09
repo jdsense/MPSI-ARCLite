@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { ensureNotificationsTable, mapRowToNotification } from "@/lib/notifications-db";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export async function GET(req: NextRequest) {
   try {
     await ensureNotificationsTable();
@@ -22,13 +25,17 @@ export async function GET(req: NextRequest) {
     if (role === "MPSI") {
       sql += ` WHERE ("TargetRole" = 'MPSI' OR "TargetRole" = 'ALL')`;
     } else if (role === "VENDOR_MOLD") {
-      const cleanVendor = (vendorName || "우성정공").replace(/[\(\)\s]/g, "");
-      sql += ` WHERE "TargetRole" IN ('VENDOR_MOLD', 'ALL') AND ("TargetVendorName" IS NULL OR "TargetVendorName" ILIKE $1 OR "TargetVendorName" ILIKE '%우성%')`;
-      params.push(`%${cleanVendor}%`);
+      const coreKeyword = (vendorName || "우성정공")
+        .replace(/\(주\)|주식회사|\(금형제작\)|\(사출양산\)|[\(\)\s]/g, "")
+        .trim() || "우성";
+      sql += ` WHERE "TargetRole" IN ('VENDOR_MOLD', 'ALL') AND ("TargetVendorName" IS NULL OR "TargetVendorName" = '' OR "TargetVendorName" = '전체 업체' OR "TargetVendorName" ILIKE $1 OR "TargetVendorName" ILIKE '%우성%')`;
+      params.push(`%${coreKeyword}%`);
     } else if (role === "VENDOR_MASS") {
-      const cleanVendor = (vendorName || "뉴몰드").replace(/[\(\)\s]/g, "");
-      sql += ` WHERE "TargetRole" IN ('VENDOR_MASS', 'ALL') AND ("TargetVendorName" IS NULL OR "TargetVendorName" ILIKE $1 OR "TargetVendorName" ILIKE '%뉴몰드%')`;
-      params.push(`%${cleanVendor}%`);
+      const coreKeyword = (vendorName || "뉴몰드")
+        .replace(/\(주\)|주식회사|\(금형제작\)|\(사출양산\)|[\(\)\s]/g, "")
+        .trim() || "뉴몰드";
+      sql += ` WHERE "TargetRole" IN ('VENDOR_MASS', 'ALL') AND ("TargetVendorName" IS NULL OR "TargetVendorName" = '' OR "TargetVendorName" = '전체 업체' OR "TargetVendorName" ILIKE $1 OR "TargetVendorName" ILIKE '%뉴몰드%')`;
+      params.push(`%${coreKeyword}%`);
     }
 
     sql += ` ORDER BY "CreationDateTime" DESC LIMIT 100`;

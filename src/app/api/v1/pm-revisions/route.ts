@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { syncDownstreamToProjectMaster } from '@/lib/project-master-sync';
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 function parseNote(raw: any): any {
   if (!raw) return {};
   if (typeof raw === 'object') return raw;

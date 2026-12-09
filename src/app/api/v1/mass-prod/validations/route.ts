@@ -7,6 +7,9 @@ import {
 } from "@/lib/mass-validation-store";
 import { syncDownstreamToProjectMaster } from "@/lib/project-master-sync";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 // 6대 양산성 검증 기본 체크리스트 템플릿
 const DEFAULT_CHECKLIST: ValidationCheckItem[] = [
   {
@@ -155,7 +158,8 @@ export async function GET(req: NextRequest) {
         } catch {}
 
         const pid = q.ProjectID || qMeta.projectNo;
-        if (!pid) continue;
+        // 아직 정식 프로젝트(MI)로 승격되지 않은 Q 사전검토 가견적은 시양산 대장 자동 등재 제외
+        if (!pid || String(pid).toUpperCase().startsWith("Q")) continue;
 
         // 구형 레거시 더미 프로젝트 배제 (실제 프로젝트 MI26001P0 등은 정상 등록)
         if (

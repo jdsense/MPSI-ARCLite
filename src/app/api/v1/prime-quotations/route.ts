@@ -160,6 +160,8 @@ function mapRowToItem(row: any): PrimeQuotationItem {
     mpsiAuthor: row.MpsiAuthor || "MPSI 영업팀",
     notes: row.Notes || "",
     memos: (note.memos as QuotationMemoItem[]) || [],
+    reviewMode: note.reviewMode || "DIRECT",
+    preReviewInfo: note.preReviewInfo || undefined,
   };
 }
 
@@ -367,7 +369,10 @@ export async function GET(req: NextRequest) {
     );
 
     const data: PrimeQuotationItem[] = rows.map(mapRowToItem);
-    return NextResponse.json({ success: true, data, count: data.length });
+    return NextResponse.json(
+      { success: true, data, count: data.length },
+      { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
+    );
   } catch (error: any) {
     console.error("[API prime-quotations GET Error]", error);
     return NextResponse.json(
@@ -400,6 +405,8 @@ export async function POST(req: NextRequest) {
       quotationFileUrl: body.quotationFileUrl || "",
       quotationDownloadUrl: body.quotationDownloadUrl || "",
       totalEstimateWon: body.totalEstimateWon || 0,
+      reviewMode: body.reviewMode || "DIRECT",
+      preReviewInfo: body.preReviewInfo || undefined,
     };
 
     const existing = await query(
@@ -459,6 +466,15 @@ export async function POST(req: NextRequest) {
         ]
       );
     } else {
+      try {
+        await query(`
+          SELECT setval(
+            pg_get_serial_sequence('"MpsiPrimeQuotation"', 'PrimeQuotationSequenceNo'),
+            COALESCE((SELECT MAX("PrimeQuotationSequenceNo") FROM "MpsiPrimeQuotation"), 0) + 1,
+            false
+          )
+        `);
+      } catch {}
       const insRes = await query(
         `
         INSERT INTO "MpsiPrimeQuotation" (
@@ -555,7 +571,7 @@ export async function PUT(req: NextRequest) {
       }
     }
 
-    // Note JSON 병합 (body에 누락된 첨부파일, 단가이력, 메모 등 보존)
+    // Note JSON 병합 (body에 누락된 첨부파일, 단가이력, 메모, 외주 사전검토 정보 등 보존)
     const notePayload = {
       ...existingNote,
       partPriceItems: body.partPriceItems !== undefined ? body.partPriceItems : (existingNote.partPriceItems || []),
@@ -567,6 +583,11 @@ export async function PUT(req: NextRequest) {
       quotationFileUrl: body.quotationFileUrl !== undefined ? body.quotationFileUrl : (existingNote.quotationFileUrl || ""),
       quotationDownloadUrl: body.quotationDownloadUrl !== undefined ? body.quotationDownloadUrl : (existingNote.quotationDownloadUrl || ""),
       totalEstimateWon: body.totalEstimateWon !== undefined ? body.totalEstimateWon : (existingNote.totalEstimateWon || 0),
+      reviewMode: body.reviewMode !== undefined ? body.reviewMode : (existingNote.reviewMode || "DIRECT"),
+      preReviewInfo:
+        body.preReviewInfo !== undefined
+          ? { ...(existingNote.preReviewInfo || {}), ...body.preReviewInfo }
+          : existingNote.preReviewInfo,
     };
 
     // 기존 컬럼 값과 body 전달 값 병합
@@ -639,6 +660,127 @@ export async function PUT(req: NextRequest) {
       ]
     );
 
+    // 프로젝트 승격(Q -> MI) 시 사전 검토 의뢰했던 금형/양산 외주 견적 테이블의 ProjectID도 DB 동기화
+    if (
+      body.originalQuotationNo &&
+      finalQuotationNo &&
+      body.originalQuotationNo !== finalQuotationNo &&
+      notePayload.preReviewInfo
+    ) {
+      const oldNo = body.originalQuotationNo;
+      const newPjtNo = finalOfficialProjectNo || finalQuotationNo;
+
+      // 1) MpsiMoldQuotation 동기화 (QuotationID도 MI...금형견적으로 통합 전환하여 중복 행 방지)
+      let preReviewUpdated = false;
+      if (notePayload.preReviewInfo.moldEstimateNo) {
+        try {
+          const newMoldEstNo = `${newPjtNo}금형견적`;
+          const moldRows = await query(
+            `SELECT "QuotationSequenceNo", "QuotationID", "Note" FROM "MpsiMoldQuotation" WHERE "QuotationID" = $1 OR "ProjectID" = $2`,
+            [notePayload.preReviewInfo.moldEstimateNo, oldNo]
+          );
+          const dupCheck = await query(
+            `SELECT "QuotationSequenceNo" FROM "MpsiMoldQuotation" WHERE "QuotationID" = $1`,
+            [newMoldEstNo]
+          );
+          const canRenameId = dupCheck.rows.length === 0;
+          for (const mr of moldRows.rows) {
+            let mNote: any = {};
+            try {
+              mNote = typeof mr.Note === "string" ? JSON.parse(mr.Note) : mr.Note || {};
+            } catch {}
+            mNote.officialProjectNo = newPjtNo;
+            mNote.projectNo = newPjtNo;
+            const derivedMoldNo = newPjtNo.replace(/P\d+$/i, "") + "M";
+            if (!mNote.moldNo || String(mNote.moldNo).toUpperCase().startsWith("Q")) {
+              mNote.moldNo = derivedMoldNo;
+            }
+            const nextQuotationId = canRenameId ? newMoldEstNo : mr.QuotationID;
+            await query(
+              `UPDATE "MpsiMoldQuotation" SET "QuotationID" = $1, "ProjectID" = $2, "EstimateNumber" = $3, "Note" = $4, "ModificationDateTime" = NOW() WHERE "QuotationSequenceNo" = $5`,
+              [nextQuotationId, newPjtNo, newPjtNo, JSON.stringify(mNote), mr.QuotationSequenceNo]
+            );
+            if (canRenameId) {
+              notePayload.preReviewInfo.moldEstimateNo = newMoldEstNo;
+              preReviewUpdated = true;
+            }
+          }
+        } catch (syncErr) {
+          console.warn("[PrimeQuotation PUT] MoldQuotation sync warning:", syncErr);
+        }
+      }
+
+      // 2) MpsiMassQuotation 동기화 (MassQuotationID도 MI...사출견적으로 통합 전환하여 중복 행 방지)
+      if (notePayload.preReviewInfo.massEstimateNo) {
+        try {
+          const newMassEstNo = `${newPjtNo}사출견적`;
+          const massRows = await query(
+            `SELECT "MassQuotationSequenceNo", "MassQuotationID", "Note" FROM "MpsiMassQuotation" WHERE "MassQuotationID" = $1 OR "ProjectID" = $2`,
+            [notePayload.preReviewInfo.massEstimateNo, oldNo]
+          );
+          const dupCheck = await query(
+            `SELECT "MassQuotationSequenceNo" FROM "MpsiMassQuotation" WHERE "MassQuotationID" = $1`,
+            [newMassEstNo]
+          );
+          const canRenameId = dupCheck.rows.length === 0;
+          for (const msr of massRows.rows) {
+            let msNote: any = {};
+            try {
+              msNote = typeof msr.Note === "string" ? JSON.parse(msr.Note) : msr.Note || {};
+            } catch {}
+            msNote.projectNo = newPjtNo;
+            msNote.officialProjectNo = newPjtNo;
+            const nextMassId = canRenameId ? newMassEstNo : msr.MassQuotationID;
+            msNote.estimateNo = nextMassId;
+            await query(
+              `UPDATE "MpsiMassQuotation" SET "MassQuotationID" = $1, "ProjectID" = $2, "EstimateNumber" = $3, "Note" = $4, "ModificationDateTime" = NOW() WHERE "MassQuotationSequenceNo" = $5`,
+              [nextMassId, newPjtNo, nextMassId, JSON.stringify(msNote), msr.MassQuotationSequenceNo]
+            );
+            if (canRenameId) {
+              notePayload.preReviewInfo.massEstimateNo = newMassEstNo;
+              preReviewUpdated = true;
+            }
+          }
+        } catch (syncErr) {
+          console.warn("[PrimeQuotation PUT] MassQuotation sync warning:", syncErr);
+        }
+      }
+
+      if (preReviewUpdated) {
+        try {
+          await query(
+            `UPDATE "MpsiPrimeQuotation" SET "Note" = $1, "ModificationDateTime" = NOW() WHERE "PrimeQuotationSequenceNo" = $2`,
+            [JSON.stringify(notePayload), seqNo]
+          );
+        } catch {}
+      }
+
+      // 3) 외주 결정이 승격보다 먼저 이루어져 MpsiMoldDesign에 Q번호로 선등재된 경우 함께 MI번호로 동기화
+      try {
+        const designRows = await query(
+          `SELECT "DesignSequenceNo", "Note" FROM "MpsiMoldDesign" WHERE "ProjectID" = $1 OR "DesignID" = $1`,
+          [oldNo]
+        );
+        const derivedMoldNo = newPjtNo.replace(/P\d+$/i, "") + "M";
+        for (const dr of designRows.rows) {
+          let dNote: any = {};
+          try {
+            dNote = typeof dr.Note === "string" ? JSON.parse(dr.Note) : dr.Note || {};
+          } catch {}
+          dNote.projectNo = newPjtNo;
+          if (!dNote.moldNo || String(dNote.moldNo).toUpperCase().startsWith("Q")) {
+            dNote.moldNo = derivedMoldNo;
+          }
+          await query(
+            `UPDATE "MpsiMoldDesign" SET "DesignID" = $1, "ProjectID" = $1, "Note" = $2 WHERE "DesignSequenceNo" = $3`,
+            [newPjtNo, JSON.stringify(dNote), dr.DesignSequenceNo]
+          );
+        }
+      } catch (syncErr) {
+        console.warn("[PrimeQuotation PUT] MoldDesign sync warning:", syncErr);
+      }
+    }
+
     return NextResponse.json({
       success: true,
       message: `원청사 견적 [${finalQuotationNo}] 갱신 완료`,
@@ -651,6 +793,8 @@ export async function PUT(req: NextRequest) {
         productName: finalProductName,
         customerName: finalCustomerName,
         status: finalStatus,
+        reviewMode: notePayload.reviewMode,
+        preReviewInfo: notePayload.preReviewInfo,
       },
     });
   } catch (error: any) {
@@ -675,6 +819,39 @@ export async function DELETE(req: NextRequest) {
         { success: false, error: "id or quotationNo parameter is required" },
         { status: 400 }
       );
+    }
+
+    // 삭제 전 사전 검토 연동 외주 견적(미확정)이 있는지 조회하여 함께 정리
+    try {
+      const targetRes = quotationNo && id
+        ? await query(
+            `SELECT "Note" FROM "MpsiPrimeQuotation" WHERE "QuotationID" = $1 OR "PrimeQuotationSequenceNo" = $2`,
+            [quotationNo, id]
+          )
+        : quotationNo
+        ? await query(`SELECT "Note" FROM "MpsiPrimeQuotation" WHERE "QuotationID" = $1`, [quotationNo])
+        : await query(`SELECT "Note" FROM "MpsiPrimeQuotation" WHERE "PrimeQuotationSequenceNo" = $1`, [id]);
+
+      for (const r of targetRes.rows) {
+        let pNote: any = {};
+        try {
+          pNote = typeof r.Note === "string" ? JSON.parse(r.Note) : r.Note || {};
+        } catch {}
+        if (pNote?.preReviewInfo?.moldEstimateNo) {
+          await query(
+            `DELETE FROM "MpsiMoldQuotation" WHERE "QuotationID" = $1 AND "QuotationStatus" <> '수주확정'`,
+            [pNote.preReviewInfo.moldEstimateNo]
+          );
+        }
+        if (pNote?.preReviewInfo?.massEstimateNo) {
+          await query(
+            `DELETE FROM "MpsiMassQuotation" WHERE "MassQuotationID" = $1 AND "QuotationStatus" NOT IN ('수주확정', '양산계약확정')`,
+            [pNote.preReviewInfo.massEstimateNo]
+          );
+        }
+      }
+    } catch (cleanErr) {
+      console.warn("[PrimeQuotation DELETE] Linked outsource quote cleanup warning:", cleanErr);
     }
 
     if (quotationNo && id) {

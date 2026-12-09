@@ -418,10 +418,14 @@ export default function MassValidationPage() {
   // MPSI 현장 입회 최종 판정 저장 (2-7: 검증완료 확인 후 승인)
   const handleConfirmVerdict = (verdict: "양산승인(내부)" | "보완요청(금형수정)") => {
     const reportCount = getReportCount(activeTrial);
+    // [F-5] 6대 검증 성적서(6/6) 전수 첨부 전에는 양산승인 및 PPAP 연동 완전 차단
     if (verdict === "양산승인(내부)" && reportCount < 6) {
-      if (!confirm(`현재 양산성 검증 성적서가 ${reportCount}/6 건 첨부되어 있습니다.\n모든 성적서(6/6) 확인 전 양산승인을 진행하시겠습니까?`)) {
-        return;
-      }
+      alert(
+        `[양산승인 불가 - 성적서 미완료 (${reportCount}/6)]\n\n` +
+        `6대 양산성 검증 성적서가 모두 첨부(6/6)되어야 최종 적합 판정 및 PPAP 연동을 진행할 수 있습니다.\n` +
+        `미첨부된 ${6 - reportCount}건의 성적서를 먼저 등록해주세요.`
+      );
+      return;
     }
 
     const now = new Date();

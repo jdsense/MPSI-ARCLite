@@ -3,6 +3,9 @@ import { query } from "@/lib/db";
 import { createInitialTrialRecord } from "../trials/route";
 import { syncDownstreamToProjectMaster } from "@/lib/project-master-sync";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 // 7대 핵심 공정 기본 템플릿
 const DEFAULT_PROCESSES = [
   { code: "GUN", name: "건드릴(냉각홀)", planDate: "11-08", actualDate: "", progress: 0, status: "대기" },

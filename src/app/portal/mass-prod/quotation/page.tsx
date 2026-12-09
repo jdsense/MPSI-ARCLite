@@ -509,6 +509,27 @@ export default function MassProductionQuotationPage() {
       comments: []
     });
 
+    // 외주 양산 견적요청 발송 시 지정된 사출양산 협력사(뉴몰드 등)로 실시간 알림 발송
+    if (newForm.productionType === "OUTSOURCING") {
+      const targetVendors = newForm.assignedVendors.includes("전체 업체")
+        ? [undefined]
+        : resolvedAssignedVendors.length > 0
+        ? resolvedAssignedVendors
+        : [undefined];
+
+      for (const targetVendor of targetVendors) {
+        await sendAppNotification({
+          menuName: "양산 견적 관리",
+          menuPath: "/portal/vendor-portal/mass/quotation",
+          senderCompany: "MPSI",
+          content: `[${formattedPjtNo}] ${newForm.productName.trim()} 신규 양산(사출) 견적 요청이 수신되었습니다.`,
+          projectId: formattedPjtNo,
+          targetRole: "VENDOR_MASS",
+          targetVendorName: targetVendor,
+        });
+      }
+    }
+
     setIsNewModalOpen(false);
     if (newForm.productionType === "OUTSOURCING") {
       const assignedNames = newForm.assignedVendors.includes("전체 업체") ? `전체 협력사(${dbMassVendors.length}개사)` : newForm.assignedVendors.join(", ");

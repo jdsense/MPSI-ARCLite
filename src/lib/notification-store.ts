@@ -43,7 +43,15 @@ export function cleanCompanyAuthor(rawName: string | undefined, defaultCompany: 
   return cleaned || defaultCompany;
 }
 
-// 2-1. 계정별 알림 필터링 헬퍼 함수
+// 2-1. 계정별 알림 필터링 헬퍼 함수 (괄호 문구 제거 및 동의어 정규화 매칭)
+function normalizeNotiVendorName(name?: string): string {
+  return (name || "")
+    .replace(/\([^)]*\)/g, "") // (주), (금형제작), (사출양산) 등 괄호 안 문구 전체 제거
+    .replace(/주식회사|\s/g, "")
+    .trim()
+    .toLowerCase();
+}
+
 export function filterNotificationsForAccount(
   notifications: AppNotification[],
   role: RoleType,
@@ -54,9 +62,28 @@ export function filterNotificationsForAccount(
     if (item.targetRole === "ALL") return true;
 
     if (item.targetRole === role) {
-      if (item.targetVendorName) {
-        const cleanTarget = item.targetVendorName.replace(/[\(\)\s]/g, "");
-        const cleanVendor = (vendorName || "").replace(/[\(\)\s]/g, "");
+      if (item.targetVendorName && item.targetVendorName !== "전체 업체") {
+        const cleanTarget = normalizeNotiVendorName(item.targetVendorName);
+        const cleanVendor = normalizeNotiVendorName(vendorName);
+        if (!cleanTarget || !cleanVendor) return true;
+        if (
+          (cleanTarget.includes("우성") || cleanTarget.includes("woosung")) &&
+          (cleanVendor.includes("우성") || cleanVendor.includes("woosung"))
+        ) {
+          return true;
+        }
+        if (
+          (cleanTarget.includes("뉴몰드") || cleanTarget.includes("newmold")) &&
+          (cleanVendor.includes("뉴몰드") || cleanVendor.includes("newmold"))
+        ) {
+          return true;
+        }
+        if (
+          (cleanTarget.includes("대한") || cleanTarget.includes("daehan")) &&
+          (cleanVendor.includes("대한") || cleanVendor.includes("daehan"))
+        ) {
+          return true;
+        }
         return cleanTarget.includes(cleanVendor) || cleanVendor.includes(cleanTarget);
       }
       return true;
