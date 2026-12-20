@@ -111,16 +111,10 @@ export interface MassValidationProject {
 export const STORAGE_KEY = "mpsi_mass_validations_v4";
 export const EVENT_NAME = "mpsi_mass_validation_update";
 
-// 구형 레거시 정적 더미 프로젝트 필터링 헬퍼 (실제 프로젝트 MI26001P0 등은 정상 허용)
+// 유효하지 않은 빈 레코드 필터링 헬퍼 (NT5/NQ5 등 실제 차종명 차단 제거)
 export function isDummyValidation(p: Partial<MassValidationProject>): boolean {
-  const pNo = p.projectNo || "";
-  const name = p.projectName || "";
-  return (
-    pNo === "MI25001P1" ||
-    pNo === "MI25001P2" ||
-    name.includes("현대 NT5") ||
-    name.includes("NQ5")
-  );
+  const pNo = String(p?.projectNo || "").trim();
+  return !pNo || pNo === "undefined" || pNo === "null" || pNo === "DUMMY";
 }
 
 // 초기 샘플 데이터 (더미 완전 배제)

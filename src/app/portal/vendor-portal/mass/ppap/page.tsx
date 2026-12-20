@@ -19,6 +19,7 @@ import {
   PPAPApprovalItem, 
   PPAPPackageSubmissionHistoryItem,
   getMassPpapStatus,
+  isRevisionReapprovalNeeded,
   isPpapConfirmedByMpsi
 } from "@/lib/mass-ppap-store";
 
@@ -395,7 +396,14 @@ export default function VendorMassPpapPage() {
                   <tr key={row.id || row.projectNo} className="hover:bg-emerald-50/50 dark:hover:bg-zinc-800/60 transition-colors odd:bg-white even:bg-zinc-50/40 dark:odd:bg-zinc-900 dark:even:bg-zinc-900/50">
                     <td className="p-2.5 text-center font-mono text-zinc-400 border-r">{idx + 1}</td>
                     <td className="p-2.5 border-r font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                      {row.projectNo}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{row.projectNo}</span>
+                        {isRevisionReapprovalNeeded(row) && (
+                          <span className="px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 border border-rose-300 text-[9.5px] font-bold">
+                            {row.activeRevisionCode} 설변 재승인
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="p-2.5 border-r font-mono font-semibold text-zinc-900 dark:text-zinc-100">
                       {row.partNo}

@@ -20,6 +20,7 @@ import {
   PPAPApprovalItem, 
   PPAPPackageSubmissionHistoryItem,
   getMassPpapStatus,
+  isRevisionReapprovalNeeded,
   isPpapConfirmedByMpsi
 } from "@/lib/mass-ppap-store";
 
@@ -614,8 +615,13 @@ export default function MassProdPPAPPage() {
                     <td className="p-2 text-center font-mono text-zinc-400 border-r">{idx + 1}</td>
                     
                     <td className="p-2 border-r font-mono font-bold text-zinc-900 dark:text-zinc-100">
-                      <span className="flex items-center gap-1">
-                        {row.projectNo}
+                      <span className="flex items-center gap-1.5 flex-wrap">
+                        <span>{row.projectNo}</span>
+                        {isRevisionReapprovalNeeded(row) && (
+                          <span className="px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 border border-rose-300 text-[9.5px] font-bold">
+                            {row.activeRevisionCode} 설변 재승인
+                          </span>
+                        )}
                         <ExternalLink className="h-3 w-3 text-zinc-400" />
                       </span>
                     </td>

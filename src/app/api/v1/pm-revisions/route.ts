@@ -347,6 +347,10 @@ export async function GET(request: NextRequest) {
         ? 'MPSI 자체사출공장'
         : resolvedMassVendor;
 
+      const pmRoundsList = Object.values(roundsData).sort(
+        (a: any, b: any) => Number(a?.round || 0) - Number(b?.round || 0)
+      );
+
       const fullItem = {
         id: Number(latestRow.ProjectMasterSequenceNo),
         projectNo: baseNo,
@@ -375,6 +379,7 @@ export async function GET(request: NextRequest) {
         revisionMassStartDate: formatDate(pmMasterNote?.revisionMassStartDate || latestRevNote?.revisionMassStartDate || resolvedMassStartDate),
         revisionMemos,
         pmData: pmDataObj,
+        pmRounds: pmRoundsList,
         historyList,
         updatedAt: formatDate(latestRow.ModificationDateTime || latestRow.CreationDateTime) || '-',
       };
@@ -450,17 +455,35 @@ export async function POST(request: NextRequest) {
       memos: item.pmData?.memos !== undefined ? item.pmData.memos : (prevMasterNote.pmData?.memos || []),
     };
 
+    let normalizedRoundData: any = null;
     if (body.roundData && body.roundData.round) {
-      mergedPmData.roundsData[body.roundData.round] = body.roundData;
-      mergedPmData.currentRound = Number(body.roundData.round);
+      const rd = body.roundData;
+      const parsedShots =
+        Number(String(rd.currentShots ?? item.pmData?.currentShots ?? 0).replace(/[^0-9]/g, '')) || 0;
+      const parsedLastShots =
+        Number(String(rd.lastPmShots ?? item.pmData?.lastPmShots ?? 0).replace(/[^0-9]/g, '')) || 0;
+      const parsedCycle =
+        Number(String(rd.pmCycleShots ?? item.pmData?.pmCycleShots ?? 40000).replace(/[^0-9]/g, '')) || 40000;
+      normalizedRoundData = {
+        ...rd,
+        round: Number(rd.round),
+        currentShots: parsedShots,
+        lastPmShots: parsedLastShots,
+        pmCycleShots: parsedCycle,
+      };
+      mergedPmData.roundsData[normalizedRoundData.round] = normalizedRoundData;
+      mergedPmData.currentRound = normalizedRoundData.round;
+      mergedPmData.currentShots = parsedShots;
+      mergedPmData.lastPmShots = parsedLastShots;
+      mergedPmData.pmCycleShots = parsedCycle;
     }
 
     const cumShots =
-      Number(String(mergedPmData.currentShots ?? body.roundData?.currentShots ?? existingMaster.rows[0]?.CumulativeShotCount ?? 0).replace(/[^0-9]/g, '')) || 0;
+      Number(String(mergedPmData.currentShots ?? normalizedRoundData?.currentShots ?? existingMaster.rows[0]?.CumulativeShotCount ?? 0).replace(/[^0-9]/g, '')) || 0;
     const cycleShots =
-      Number(String(mergedPmData.pmCycleShots ?? body.roundData?.pmCycleShots ?? existingMaster.rows[0]?.PmTargetShotInterval ?? 40000).replace(/[^0-9]/g, '')) || 40000;
+      Number(String(mergedPmData.pmCycleShots ?? normalizedRoundData?.pmCycleShots ?? existingMaster.rows[0]?.PmTargetShotInterval ?? 40000).replace(/[^0-9]/g, '')) || 40000;
     const nextPmDate = toValidDateOrFallback(
-      mergedPmData.schedule?.planStartDate || body.roundData?.schedule?.planStartDate,
+      mergedPmData.schedule?.planStartDate || normalizedRoundData?.schedule?.planStartDate,
       false
     );
 
@@ -520,8 +543,8 @@ export async function POST(request: NextRequest) {
     }
 
     // 2. 차수별 PM 데이터(MpsiPmRound) UPSERT
-    if (body.roundData && body.roundData.round) {
-      const rd = body.roundData;
+    if (normalizedRoundData && normalizedRoundData.round) {
+      const rd = normalizedRoundData;
       const roundNum = Number(rd.round);
       const roundId = `${pmMasterId}-R${roundNum}`;
       const inspectionDate = toValidDateOrFallback(
@@ -651,14 +674,24 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 4. ProjectMaster 양산 시작일 동기화
+    // 4. ProjectMaster 양산 시작일 및 상태(facilityEvent) 동기화
     const syncMassStart = toValidDateOrFallback(
-      item.revisionMassStartDate || (item.massStartDate !== '공급업체입력' ? item.massStartDate : '') || body.roundData?.schedule?.actualMassStartDate,
+      item.revisionMassStartDate || (item.massStartDate !== '공급업체입력' ? item.massStartDate : '') || normalizedRoundData?.schedule?.actualMassStartDate,
       false
     );
-    if (syncMassStart) {
+    const syncedFacilityEvent =
+      masterNotePayload.currentState === '설변 중'
+        ? '설계변경중 (A/S)'
+        : masterNotePayload.currentState === 'PM 중'
+        ? 'PM중 (유지보수)'
+        : masterNotePayload.currentState === '양산 중'
+        ? '양산중'
+        : undefined;
+
+    if (syncMassStart || syncedFacilityEvent) {
       await syncDownstreamToProjectMaster(baseProjectNo, {
-        massStartDate: syncMassStart,
+        ...(syncMassStart ? { massStartDate: syncMassStart } : {}),
+        ...(syncedFacilityEvent ? { facilityEvent: syncedFacilityEvent } : {}),
       });
     }
 

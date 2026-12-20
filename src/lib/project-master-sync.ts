@@ -26,6 +26,7 @@ export interface ProjectMasterSyncPayload {
   currentStep?: number;
   stepStatus?: string;
   trialDegree?: string;
+  facilityEvent?: string;
 }
 
 function isValidDateStr(d?: any): boolean {
@@ -95,6 +96,7 @@ export async function syncDownstreamToProjectMaster(
       if (payload.massVendor !== undefined) noteObj.massVendor = payload.massVendor;
       if (payload.trialDegree) noteObj.trialDegree = payload.trialDegree;
       if (payload.stepStatus) noteObj.stepStatus = payload.stepStatus;
+      if (payload.facilityEvent) noteObj.facilityEvent = payload.facilityEvent;
 
       const currentStage = Number(noteObj.currentStep || 0);
       const nextStep = payload.currentStep !== undefined

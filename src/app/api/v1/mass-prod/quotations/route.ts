@@ -198,18 +198,7 @@ export async function GET(req: NextRequest) {
 
     const items = rows
       .map((row) => mapRowToItem(row, projectMap, trialMap))
-      .filter((it: MassProductionEstimateItem) => {
-        // 과거 더미 테스트 데이터만 제외 (실제 프로젝트 MI26xxx 등은 정상 표출)
-        if (
-          it.projectNo === "MI25001P1" ||
-          it.projectNo === "MI25001P2" ||
-          it.projectName?.includes("현대 NT5 도어 트림") ||
-          it.projectName?.includes("NQ5 Door Armrest")
-        ) {
-          return false;
-        }
-        return true;
-      });
+      .filter((it: MassProductionEstimateItem) => Boolean(it.projectNo && it.projectNo !== "DUMMY"));
 
     return NextResponse.json({ success: true, data: items });
   } catch (error: any) {

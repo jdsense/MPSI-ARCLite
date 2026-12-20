@@ -274,24 +274,11 @@ export function repairInvalidVendorQuotes(item: MassProductionEstimateItem): { i
   };
 }
 
-// 더미 판별 헬퍼
+// 유효하지 않은 빈 레코드 판별 헬퍼 (NT5/NQ5 등 실제 차종명 차단 제거)
 export function isDummyMassEstimate(item: any): boolean {
   if (!item) return true;
   const pNo = String(item.projectNo || "").trim();
-  const pName = String(item.projectName || "").trim();
-  if (!pNo || pNo === "undefined" || pNo === "null" || pNo === "DUMMY") return true;
-  // 과거 하드코딩 샘플 데이터만 배제 (실제 프로젝트 MI26001, MI26002 등은 정상 보존)
-  if (
-    pNo === "MI25001P1" ||
-    pNo === "MI25001P2" ||
-    pName.includes("현대 NT5 도어 트림") ||
-    pName.includes("NQ5 Door Armrest") ||
-    pName === "A2XT" ||
-    pName === "SPX"
-  ) {
-    return true;
-  }
-  return false;
+  return !pNo || pNo === "undefined" || pNo === "null" || pNo === "DUMMY";
 }
 
 export function getStoredMassEstimates(): MassProductionEstimateItem[] {

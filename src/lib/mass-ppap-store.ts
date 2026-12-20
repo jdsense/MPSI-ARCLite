@@ -30,6 +30,7 @@ export interface PPAPPackageSubmissionHistoryItem {
   reviewStatus: "승인" | "반려" | "심사진행중" | "검토 대기";
   reviewComment?: string;       // MPSI 심사의견 또는 반려 사유
   reviewedAt?: string;          // 심사 일시
+  revisionCode?: string;        // 제출 당시 프로젝트 차수 (N001, E001, E002 ...)
 }
 
 // 3. PPAP 양산 승인 대상 프로젝트 인터페이스
@@ -65,16 +66,42 @@ export interface PPAPApprovalItem {
   partPoNo?: string;        // 완제품 구매 PO 번호 (Pass 시 MPSI가 발행)
   partPoDate?: string;      // 발주일자
   approvalOfficer?: string; // 승인권자 (품질본부장)
+  activeRevisionCode?: string;    // ProjectMaster 최신 차수 (N001, E001, E002...)
+  approvedRevisionCode?: string;  // MPSI 최종 승인 완료된 차수 (설변 재승인 여부 판별용)
   currentStep: number;      // 13단계 중 위치 (Step 12: 양산품질 검증 PPAP, Step 13: 승인완료)
   updatedAt: string;
 }
 
-// 양산승인 상태 판정 함수
+// 설변(E채번) 발의 후 해당 차수 PPAP 재승인이 필요한지 판별
+export function isRevisionReapprovalNeeded(item: PPAPApprovalItem): boolean {
+  const activeRev = String(item.activeRevisionCode || "N001").toUpperCase();
+  if (!activeRev.startsWith("E")) return false;
+  const approvedRev = String(item.approvedRevisionCode || "N001").toUpperCase();
+  return approvedRev !== activeRev;
+}
+
+// 양산승인 상태 판정 함수 (설변 E채번 발의 시 해당 차수 승인 전까지 잠금 해제)
 export function getMassPpapStatus(item: PPAPApprovalItem): "검토 대기" | "검토 진행 중" | "승인완료" {
-  if (!item.packageSubmissions || item.packageSubmissions.length === 0) {
+  const subs = item.packageSubmissions || [];
+  if (subs.length === 0) {
     return "검토 대기";
   }
-  const lastSub = item.packageSubmissions[item.packageSubmissions.length - 1];
+
+  // 설변(E001 등)이 발의되어 아직 해당 설변 차수 승인이 완료되지 않은 경우 재제출/재심사 허용
+  if (isRevisionReapprovalNeeded(item)) {
+    const activeRev = String(item.activeRevisionCode || "N001").toUpperCase();
+    const revSubs = subs.filter((s) => String(s.revisionCode || "N001").toUpperCase() === activeRev);
+    if (revSubs.length === 0) {
+      return "검토 대기";
+    }
+    const lastRevSub = revSubs[revSubs.length - 1];
+    if (lastRevSub.reviewStatus === "승인") {
+      return "승인완료";
+    }
+    return "검토 진행 중";
+  }
+
+  const lastSub = subs[subs.length - 1];
   if (lastSub.reviewStatus === "승인" || item.ppapStatus === "양산 승인 (Pass)" || item.ppapStatus === "승인완료") {
     return "승인완료";
   }
@@ -102,18 +129,11 @@ export function deriveMoldNo(projectNo?: string): string {
   return `${base}M`;
 }
 
-// 더미 프로젝트 필터링 헬퍼 (실제 프로젝트 MI26001 등은 정상 보존)
+// 유효하지 않은 빈 레코드 필터링 헬퍼 (NT5/NQ5 등 실제 차종명 차단 제거)
 export function isDummyPpap(item: any): boolean {
   if (!item) return true;
   const pNo = String(item.projectNo || item.ProjectID || "").trim();
-  const pName = String(item.projectName || item.ProjectName || "").trim();
-  if (!pNo || pNo === "undefined" || pNo === "null" || pNo === "DUMMY") return true;
-  return (
-    pNo === "MI25001P1" ||
-    pNo === "MI25001P2" ||
-    pName.includes("현대 NT5") ||
-    pName.includes("NQ5")
-  );
+  return !pNo || pNo === "undefined" || pNo === "null" || pNo === "DUMMY";
 }
 
 // 시양산 검증 단계에서 MPSI가 [적합 판정] 양산승인 및 PPAP 연동 확정을 완료했는지 검증하는 헬퍼
@@ -345,6 +365,7 @@ export function useMassPpapStore() {
           memo: submission.memo || `${dateSimple.slice(2)}_양산승인서류 등록`,
           reviewStatus: "심사진행중",
           reviewComment: "MPSI 품질본부 서류 패키지 접수 완료. 정밀 심사진행 중입니다.",
+          revisionCode: item.activeRevisionCode || "N001",
         };
 
         const updatedSubmissions = [...currentSubs, newHistoryItem];
@@ -484,6 +505,7 @@ export function useMassPpapStore() {
         const updated: PPAPApprovalItem = {
           ...item,
           ppapStatus: isPass ? ("승인완료" as const) : ("검토 진행 중" as const),
+          approvedRevisionCode: isPass ? (item.activeRevisionCode || "N001") : item.approvedRevisionCode,
           currentStep: isPass ? 13 : 12,
           partPoNo: generatedPoNo,
           partPoDate: isPass ? (item.partPoDate || dateStr.split(" ")[0]) : item.partPoDate,
@@ -568,6 +590,7 @@ export function useMassPpapStore() {
           ...item,
           packageSubmissions: updatedSubs,
           ppapStatus: isPass ? ("승인완료" as const) : ("검토 진행 중" as const),
+          approvedRevisionCode: isPass ? (item.activeRevisionCode || "N001") : item.approvedRevisionCode,
           currentStep: isPass ? 13 : item.currentStep,
           partPoNo: generatedPoNo,
           partPoDate: isPass ? (item.partPoDate || dateFormatted.split(" ")[0]) : item.partPoDate,

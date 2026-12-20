@@ -35,7 +35,7 @@ function deriveMoldNo(projectNo?: string): string {
   return `${base}M`;
 }
 
-function mapRowToPpapItem(row: any): PPAPApprovalItem {
+function mapRowToPpapItem(row: any, latestRevisionByBaseNo?: Map<string, string>): PPAPApprovalItem {
   let note: any = {};
   try {
     note = JSON.parse(row.Note || "{}");
@@ -50,6 +50,35 @@ function mapRowToPpapItem(row: any): PPAPApprovalItem {
 
   const packageSubmissions: PPAPPackageSubmissionHistoryItem[] = note.packageSubmissions || [];
   const pid = row.ProjectID || note.projectNo;
+  const basePid = String(pid || "").split("__")[0].toUpperCase();
+  const activeRevisionCode =
+    latestRevisionByBaseNo?.get(basePid) ||
+    pmNote.changeType ||
+    note.activeRevisionCode ||
+    "N001";
+
+  const rawStatus = row.PpapStatus || note.ppapStatus || (packageSubmissions.length > 0 ? "검토 진행 중" : "검토 대기");
+  const isPreviouslyApproved = rawStatus === "승인완료" || rawStatus === "양산 승인 (Pass)";
+  const approvedRevisionCode =
+    note.approvedRevisionCode || (isPreviouslyApproved ? "N001" : undefined);
+
+  // 설변(E001 등) 발의 후 아직 해당 설변 차수 승인이 없는 경우 잠금 해제
+  let effectiveStatus = rawStatus;
+  if (
+    activeRevisionCode.toUpperCase().startsWith("E") &&
+    String(approvedRevisionCode || "N001").toUpperCase() !== activeRevisionCode.toUpperCase()
+  ) {
+    const revSubs = packageSubmissions.filter(
+      (s) => String(s.revisionCode || "N001").toUpperCase() === activeRevisionCode.toUpperCase()
+    );
+    if (revSubs.length === 0) {
+      effectiveStatus = "검토 대기";
+    } else if (revSubs[revSubs.length - 1].reviewStatus === "승인") {
+      effectiveStatus = "승인완료";
+    } else {
+      effectiveStatus = "검토 진행 중";
+    }
+  }
 
   const moldNo = (note.moldNo && note.moldNo !== "MI26005P0M")
     ? note.moldNo
@@ -75,7 +104,9 @@ function mapRowToPpapItem(row: any): PPAPApprovalItem {
     moldNo,
     machineNo,
     packageSubmissions,
-    ppapStatus: row.PpapStatus || note.ppapStatus || (packageSubmissions.length > 0 ? "검토 진행 중" : "검토 대기"),
+    ppapStatus: effectiveStatus,
+    activeRevisionCode,
+    approvedRevisionCode,
     continuousHours: note.continuousHours ?? 12,
     totalShotCount: note.totalShotCount ?? 1300,
     totalProduced: note.totalProduced ?? 2600,
@@ -120,16 +151,6 @@ export async function GET(req: NextRequest) {
 
         const pid = v.ProjectID || vMeta.projectNo;
         if (!pid) continue;
-
-        // 더미 프로젝트 배제 (실제 프로젝트 MI26001 등은 정상 보존)
-        if (
-          pid === "MI25001P1" ||
-          pid === "MI25001P2" ||
-          vMeta.projectName?.includes("NQ5") ||
-          vMeta.projectName?.includes("현대 NT5")
-        ) {
-          continue;
-        }
 
         // MPSI가 [적합 판정] 양산승인 및 PPAP 연동 확정을 명시적으로 완료했는지 확인
         // (MPSI가 적합 판정 버튼을 누르기 전까지는 절대 PPAP 등록 불가)
@@ -245,18 +266,30 @@ export async function GET(req: NextRequest) {
 
     const res = await query(sql, params);
 
+    // ProjectMaster 최신 차수(N001/E001/E002...) 조회 -> 설변 발의 시 PPAP 재승인 잠금 해제 기준
+    const latestRevisionByBaseNo = new Map<string, string>();
+    try {
+      const revRows = await query(
+        `SELECT "ProjectID", "DivisionID", "Note"
+         FROM "ProjectMaster"
+         WHERE ("UseIndicator" IS TRUE OR "UseIndicator" IS NULL)
+         ORDER BY "ProjectMasterSequenceNo" ASC`
+      );
+      for (const rr of revRows.rows) {
+        let rNote: any = {};
+        try { rNote = JSON.parse(rr.Note || "{}"); } catch {}
+        const baseNo = String(rNote.projectNo || rr.ProjectID || "").split("__")[0].toUpperCase().trim();
+        const revCode = String(rr.DivisionID || rNote.changeType || "N001").toUpperCase().trim();
+        if (baseNo) {
+          latestRevisionByBaseNo.set(baseNo, revCode);
+        }
+      }
+    } catch {}
+
     // MPSI의 PPAP 연동 확정을 받지 않은 프로젝트는 PPAP 테이블에서 정리하고 목록에서 제외
     const items: PPAPApprovalItem[] = [];
     for (const row of res.rows) {
-      const it = mapRowToPpapItem(row);
-      if (
-        it.projectName?.includes("현대 NT5") ||
-        it.projectName?.includes("NQ5") ||
-        it.projectNo === "MI25001P1" ||
-        it.projectNo === "MI25001P2"
-      ) {
-        continue;
-      }
+      const it = mapRowToPpapItem(row, latestRevisionByBaseNo);
 
       // MPSI 연동 확정 대상이 아닌 프로젝트는 PPAP 테이블에서 정리 및 목록 제외
       if (!confirmedPjtIds.has(it.projectNo)) {

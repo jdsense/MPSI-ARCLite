@@ -161,15 +161,6 @@ export async function GET(req: NextRequest) {
         // 아직 정식 프로젝트(MI)로 승격되지 않은 Q 사전검토 가견적은 시양산 대장 자동 등재 제외
         if (!pid || String(pid).toUpperCase().startsWith("Q")) continue;
 
-        // 구형 레거시 더미 프로젝트 배제 (실제 프로젝트 MI26001P0 등은 정상 등록)
-        if (
-          pid.includes("MI25001") ||
-          qMeta.projectName?.includes("NQ5") ||
-          qMeta.projectName?.includes("현대 NT5")
-        ) {
-          continue;
-        }
-
         // 수주확정(단가합의완료 / 양산계약확정 / 자체진행 / vq.status === '수주확정') 여부 확인
         const isSelf = q.ProductionType === "IN_HOUSE" || q.QuotationStatus === "자체진행";
         const hasWonQuote = qMeta.vendorQuotes?.some((vq: any) => vq.status === "수주확정");
@@ -297,18 +288,7 @@ export async function GET(req: NextRequest) {
 
     const items = rows
       .map(mapRowToProject)
-      .filter((it: MassValidationProject) => {
-        // 구형 레거시 더미 데이터 엄격 제외 (실제 프로젝트 MI26001P0 등은 정상 조회)
-        if (
-          it.projectNo === "MI25001P1" ||
-          it.projectNo === "MI25001P2" ||
-          it.projectName?.includes("현대 NT5") ||
-          it.projectName?.includes("NQ5")
-        ) {
-          return false;
-        }
-        return true;
-      });
+      .filter((it: MassValidationProject) => Boolean(it.projectNo && it.projectNo !== "DUMMY"));
 
     return NextResponse.json({ success: true, data: items });
   } catch (error: any) {

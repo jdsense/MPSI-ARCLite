@@ -1069,103 +1069,6 @@ export function useProjectMaster() {
     setProjects(updated);
   };
 
-  // 설계변경(E채번) 발의 및 상태 전환 함수 (MPSI 프로젝트 관리 주체)
-  const triggerProjectRevision = (
-    projectNo: string,
-    reason: string = "도면 변경 및 단가 변동 조정",
-    author: string = "MPSI 기술관리부"
-  ) => {
-    const current = getStoredProjects();
-    const now = new Date();
-    const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-    const dateSimple = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`.slice(2);
-
-    let generatedCode = "E001";
-
-    const updated = current.map((p) => {
-      if (p.projectNo !== projectNo) return p;
-
-      // 차수 자동 채번 (N001 -> E001, E001 -> E002, E002 -> E003 ...)
-      if (p.changeType && p.changeType.startsWith("E")) {
-        const num = parseInt(p.changeType.replace("E", ""), 10) || 1;
-        generatedCode = `E${String(num + 1).padStart(3, "0")}`;
-      } else {
-        generatedCode = "E001";
-      }
-
-      const isSelfMold = p.moldProductionType === "IN_HOUSE";
-      const isSelfMass = p.massProductionType === "IN_HOUSE";
-      const moldTargetName = isSelfMold ? "MPSI 사내 금형제작팀" : p.moldVendor;
-      const massTargetName = isSelfMass ? "MPSI 사내 사출라인" : p.massVendor;
-
-      return {
-        ...p,
-        changeType: generatedCode,
-        currentStep: 0, // 0단계(견적/수주)로 리셋되어 기존 지정처로부터 설변 견적 접수 재개
-        stepStatus: "진행중" as const,
-        stepNameCustom: `설변 견적 접수 (${generatedCode})`,
-        facilityEvent: "설계변경중 (A/S)" as const,
-        notes: `${p.notes ? p.notes + "\n" : ""}[${dateSimple}_설계변경 발의 (${generatedCode})]: ${reason} (지정 금형처: ${moldTargetName}, 지정 양산처: ${massTargetName} 설변 견적 접수 착수)`,
-        updatedAt: dateStr,
-      };
-    });
-
-    saveProjectsToStorage(updated);
-    setProjects(updated);
-
-    // PM/설변 관리 스토리지(mpsi_pm_revision_store_v5)에도 동기화 반영
-    if (typeof window !== "undefined") {
-      try {
-        const PM_STORAGE_KEY = "mpsi_pm_revision_store_v5";
-        const SYNC_EVENT_NAME = "mpsi_pm_revision_updated";
-        const rawPm = localStorage.getItem(PM_STORAGE_KEY);
-        if (rawPm) {
-          const pmList = JSON.parse(rawPm);
-          const foundPmIdx = pmList.findIndex((item: { projectNo: string }) => item.projectNo === projectNo);
-          const nowDash = dateStr.split(" ")[0];
-          const newHistory = {
-            revisionCode: generatedCode,
-            revisionDate: nowDash,
-            title: `${generatedCode === "E001" ? "1차" : "차기"} 설계변경 (${generatedCode}) - ${reason}`,
-            modelReview: "설계변경 3D 모델링 접수 및 금형 구현성 검토 진행 중",
-            moldCostQuote: "기존 지정처 설변 금형 수정비 및 사출 단가 변동 견적 접수 중 (타사 배포 생략)",
-            moldTrialReport: "금형 수정 후 시사출 진행 예정",
-            massValidationReport: "금형 이관 후 시양산 및 재양산 승인 진행 예정",
-            author,
-            memo: reason,
-            createdAt: dateStr
-          };
-
-          const newMemo = {
-            id: `rm-${Date.now()}`,
-            author: `${author} 발의`,
-            content: `${dateSimple}_MPSI 본사 설계변경(${generatedCode}) 발의 접수: ${reason}`,
-            createdAt: `${dateStr} 입력`
-          };
-
-          if (foundPmIdx >= 0) {
-            pmList[foundPmIdx] = {
-              ...pmList[foundPmIdx],
-              revisionCode: generatedCode,
-              currentState: "설변 중",
-              quotationKind: "(금형견적, 사출견적)",
-              progressProcess: "가공 중",
-              revisionMemos: [newMemo, ...(pmList[foundPmIdx].revisionMemos || [])],
-              historyList: [...(pmList[foundPmIdx].historyList || []), newHistory],
-              updatedAt: dateStr,
-            };
-          }
-          localStorage.setItem(PM_STORAGE_KEY, JSON.stringify(pmList));
-          window.dispatchEvent(new CustomEvent(SYNC_EVENT_NAME));
-        }
-      } catch (err) {
-        console.error("Failed to sync PM revision store on revision trigger:", err);
-      }
-    }
-
-    return generatedCode;
-  };
-
   const activeProjects = useMemo(() => {
     return filterLatestRevisionProjects(projects);
   }, [projects]);
@@ -1205,7 +1108,6 @@ export function useProjectMaster() {
       return updated;
     },
     convertQuoteToOfficial,
-    triggerProjectRevision,
     isLoading,
     refreshFromDb,
     refresh: refreshFromDb,

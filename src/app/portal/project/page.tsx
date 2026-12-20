@@ -93,7 +93,6 @@ export default function ProjectStatus13StepsPage() {
     updateProjectById,
     deleteProject,
     convertQuoteToOfficial, 
-    triggerProjectRevision,
     addStepAttachment,
     deleteStepAttachment,
     updateStepMemo
@@ -293,11 +292,6 @@ export default function ProjectStatus13StepsPage() {
   const [projectCreationMode, setProjectCreationMode] = useState<"NEW" | "EXISTING" | "PROMOTED">("NEW");
   const [selectedExistingProjectNo, setSelectedExistingProjectNo] = useState("");
   const [promotedOriginalProjectNo, setPromotedOriginalProjectNo] = useState("");
-
-  // 설계변경(E채번) 발의 모달 상태
-  const [isRevisionModalOpen, setIsRevisionModalOpen] = useState(false);
-  const [revisionTargetProject, setRevisionTargetProject] = useState<ProjectItem | null>(null);
-  const [revisionReason, setRevisionReason] = useState("");
 
   // 신작/설변 이력 모달 상태
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
@@ -5171,139 +5165,6 @@ export default function ProjectStatus13StepsPage() {
           </div>
         </div>
       )}
-
-      {/* [모달 4] MPSI 설계변경(E채번) 발의 및 상태 전환 모달 */}
-      {isRevisionModalOpen && revisionTargetProject && (() => {
-        const curCode = revisionTargetProject.changeType || "N001";
-        const nextCode = curCode.startsWith("E")
-          ? `E${String((parseInt(curCode.replace("E", ""), 10) || 1) + 1).padStart(3, "0")}`
-          : "E001";
-        const isSelfMold = revisionTargetProject.moldProductionType === "IN_HOUSE";
-        const isSelfMass = revisionTargetProject.massProductionType === "IN_HOUSE";
-
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
-            <div className="bg-white dark:bg-zinc-900 border rounded-xl shadow-2xl max-w-xl w-full flex flex-col overflow-hidden max-h-[92vh]">
-              {/* 모달 헤더 */}
-              <div className="flex items-center justify-between p-4 bg-amber-600 text-white border-b">
-                <div className="flex items-center gap-2">
-                  <Wrench className="h-5 w-5 text-amber-200" />
-                  <div>
-                    <h3 className="font-bold text-sm">
-                      MPSI 설계변경(E채번) 발의 및 프로세스 재개
-                    </h3>
-                    <span className="text-[11px] text-amber-100">
-                      신작({curCode}) ➔ 설계변경({nextCode}) 상태 전환 관제
-                    </span>
-                  </div>
-                </div>
-                <button onClick={() => setIsRevisionModalOpen(false)} className="text-white/80 hover:text-white">
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-
-              {/* 본문 */}
-              <div className="p-4 flex flex-col gap-3.5 text-xs overflow-y-auto">
-                {/* 1. 핵심 규칙 가이드 알림창 */}
-                <div className="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-lg border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-[11px] leading-relaxed space-y-1">
-                  <div className="font-bold flex items-center gap-1.5 text-xs text-amber-800 dark:text-amber-300">
-                    <Info className="h-4 w-4 shrink-0 text-amber-600" />
-                    <span>설계변경 운영 규칙 (외주사 견적배포 생략 및 직통 견적접수)</span>
-                  </div>
-                  <div>• <b>외주 배포 생략:</b> 금형처와 양산처가 이미 확정되어 있으므로, <b>타 외주처 RFP 견적 배포 단계는 건너뜁니다.</b></div>
-                  <div>• <b>프로세스 재개:</b> 지정된 협력사로부터 <b>설변 견적(금형수정비 + 사출단가 변동)을 접수받는 Step 0부터 즉시 재개</b>됩니다.</div>
-                  <div>• <b>양산처 권한 통제:</b> 외주 양산처 포털(<code>/vendor-portal/mass/revision</code>)에는 '설변 중' 상태가 반영되며, <b>양산처는 상태를 임의 변경할 수 없고 확인/조회만 가능</b>합니다.</div>
-                  {(isSelfMold || isSelfMass) && (
-                    <div className="text-indigo-800 dark:text-indigo-300 font-medium">
-                      • <b>자체 생산 연동:</b> {isSelfMold ? "[금형: MPSI 자체제작팀] " : ""}{isSelfMass ? "[사출: MPSI 자체사출라인] " : ""}사내 원가 및 기술 검토로 직행합니다.
-                    </div>
-                  )}
-                </div>
-
-                {/* 2. 프로젝트 기본 정보 및 차수 전환 */}
-                <div className="bg-zinc-50 dark:bg-zinc-800/60 p-3 rounded-lg border grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[11px]">
-                  <div>
-                    <span className="text-zinc-500 block text-[10px]">프로젝트 관리번호</span>
-                    <b className="font-mono text-zinc-800 dark:text-zinc-200">{revisionTargetProject.projectNo}</b>
-                  </div>
-                  <div>
-                    <span className="text-zinc-500 block text-[10px]">고객사 / 프로젝트</span>
-                    <b className="text-zinc-800 dark:text-zinc-200 truncate block">{revisionTargetProject.customerName} ({revisionTargetProject.projectName})</b>
-                  </div>
-                  <div>
-                    <span className="text-zinc-500 block text-[10px]">금형번호 / 금형차수</span>
-                    <b className="font-mono text-purple-700 dark:text-purple-300 block">{revisionTargetProject.moldNo} [{revisionTargetProject.moldDegree || "M1"}]</b>
-                  </div>
-                  <div>
-                    <span className="text-zinc-500 block text-[10px]">차수 채번 전환</span>
-                    <div className="flex items-center gap-1 font-mono font-bold mt-0.5">
-                      <span className="px-1.5 py-0.2 rounded bg-sky-100 text-sky-800 text-[10px]">{curCode}</span>
-                      <ArrowRight className="h-3 w-3 text-zinc-400" />
-                      <span className="px-1.5 py-0.2 rounded bg-purple-600 text-white text-[10px] font-extrabold">{nextCode}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 3. 지정 금형처 및 양산처 안내 (타사 비딩 없음) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                  <div className="p-2.5 rounded-lg border bg-purple-50/60 dark:bg-purple-950/30 border-purple-200 dark:border-purple-800">
-                    <span className="text-[10px] text-purple-700 dark:text-purple-300 font-bold block">1. 지정 금형처 (설변 금형견적 접수)</span>
-                    <b className="text-zinc-800 dark:text-zinc-200 mt-0.5 block">{revisionTargetProject.moldVendor} {isSelfMold ? "(MPSI 사내팀)" : "(외주 지정처)"}</b>
-                  </div>
-                  <div className="p-2.5 rounded-lg border bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800">
-                    <span className="text-[10px] text-emerald-700 dark:text-emerald-300 font-bold block">2. 지정 사출양산처 (설변 단가견적 접수)</span>
-                    <b className="text-zinc-800 dark:text-zinc-200 mt-0.5 block">{revisionTargetProject.massVendor} {isSelfMass ? "(MPSI 사내팀)" : "(외주 지정처)"}</b>
-                  </div>
-                </div>
-
-                {/* 4. 설계변경 사유 입력 */}
-                <div>
-                  <label className="block text-zinc-700 dark:text-zinc-300 font-bold mb-1">
-                    설계변경 발의 사유 및 변경 내역 <span className="text-red-500">*</span>
-                  </label>
-                  <textarea
-                    value={revisionReason}
-                    onChange={(e) => setRevisionReason(e.target.value)}
-                    rows={3}
-                    className="w-full p-2.5 rounded-lg border text-xs bg-white dark:bg-zinc-800 font-medium resize-none leading-relaxed"
-                    placeholder="예: 고객사 제품도면 Rev2.0 접수 (조립 리브 보강, 중량 +3.2g, CT +1.5초 변동)에 따른 금형 수정비 및 사출 단가 재산정"
-                  />
-                </div>
-              </div>
-
-              {/* 모달 푸터 */}
-              <div className="flex items-center justify-between p-3.5 bg-zinc-50 dark:bg-zinc-800 border-t">
-                <Button onClick={() => setIsRevisionModalOpen(false)} variant="outline" className="h-8 px-3 text-xs">
-                  취소
-                </Button>
-                <Button
-                  onClick={() => {
-                    const finalReason = revisionReason.trim() || `도면 변경 및 단가 변동에 따른 ${nextCode} 설계변경 착수`;
-                    const generated = triggerProjectRevision(revisionTargetProject.projectNo, finalReason, "MPSI 기술본부");
-                    showToast(`[설계변경 발의 완료] ${revisionTargetProject.projectNo} 프로젝트가 [${generated}] 설계변경 상태로 전환되었습니다.`, "success");
-                    setIsRevisionModalOpen(false);
-                    // 13단계 모달 내 대상 프로젝트도 갱신
-                    if (selectedItem?.projectNo === revisionTargetProject.projectNo) {
-                      setSelectedItem((prev) => prev ? {
-                        ...prev,
-                        changeType: generated,
-                        currentStep: 0,
-                        stepStatus: "진행중",
-                        stepNameCustom: `설변 견적 접수 (${generated})`,
-                        facilityEvent: "설계변경중 (A/S)",
-                      } : null);
-                    }
-                  }}
-                  className="h-8 px-4 text-xs bg-amber-600 hover:bg-amber-700 text-white font-bold gap-1.5 shadow-sm"
-                >
-                  <Wrench className="h-3.5 w-3.5" />
-                  <span>설계변경({nextCode}) 공식 발의 확정</span>
-                </Button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
 
       {/* [모달 5] 신작/설변 차수별 이력 조회 모달 (N001, E001, E002...) */}
       {isHistoryModalOpen && historyTargetProject && (
