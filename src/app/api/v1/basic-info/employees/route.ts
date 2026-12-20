@@ -2,12 +2,27 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
+function formatLocalDate(val: any): string {
+  if (!val) return '';
+  if (typeof val === 'string') return val.slice(0, 10);
+  const d = val instanceof Date ? val : new Date(val);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 const initialEmployeesSeed = [
   {
     category: "자사",
     companyName: "MPSI (원청)",
     empCode: "EMP-2026-001",
     name: "김태훈",
+    position: "수석연구원",
     deptName: "개발기획팀",
     taskRole: "금형/사출 개발 총괄 및 DR 검토",
     relatedPjt: "NT5-2026-A, A2XT-M01",
@@ -24,6 +39,7 @@ const initialEmployeesSeed = [
     companyName: "MPSI (원청)",
     empCode: "EMP-2026-002",
     name: "이수진",
+    position: "책임",
     deptName: "품질보증팀",
     taskRole: "PPAP 18대 문서 승인 및 시사출 입회",
     relatedPjt: "NT5-2026-A",
@@ -40,6 +56,7 @@ const initialEmployeesSeed = [
     companyName: "우성정공 (금형)",
     empCode: "EMP-WS-001",
     name: "배희섭",
+    position: "이사",
     deptName: "기술영업부",
     taskRole: "금형 견적 제출 및 공정일정 협의",
     relatedPjt: "NT5-2026-A",
@@ -56,6 +73,7 @@ const initialEmployeesSeed = [
     companyName: "뉴몰드 (사출)",
     empCode: "EMP-NM-001",
     name: "김부곤",
+    position: "공장장",
     deptName: "생산기술부",
     taskRole: "사출 성형조건표 관리 및 Cpk 검증",
     relatedPjt: "NT5-2026-A",
@@ -83,6 +101,7 @@ function mapRowToEmployee(row: any) {
     companyName: noteObj.companyName || 'MPSI (원청)',
     empCode: row.PersonnelID || '',
     name: row.PersonnelName || '',
+    position: noteObj.position || '',
     deptName: row.DepartmentID || '개발기획팀',
     taskRole: noteObj.taskRole || '제조 협업',
     relatedPjt: noteObj.relatedPjt || '-',
@@ -92,11 +111,7 @@ function mapRowToEmployee(row: any) {
     mobilePhone: row.PersonInChargeDialNumber || '',
     systemRole: noteObj.systemRole || 'OPERATOR',
     isActive: noteObj.isActive !== false,
-    updatedAt: row.ModificationDateTime
-      ? new Date(row.ModificationDateTime).toISOString().split('T')[0]
-      : row.CreationDateTime
-      ? new Date(row.CreationDateTime).toISOString().split('T')[0]
-      : '',
+    updatedAt: formatLocalDate(row.ModificationDateTime || row.CreationDateTime),
   };
 }
 
@@ -117,6 +132,7 @@ export async function GET(request: NextRequest) {
         const noteStr = JSON.stringify({
           category: item.category,
           companyName: item.companyName,
+          position: item.position || '',
           taskRole: item.taskRole,
           relatedPjt: item.relatedPjt,
           officeTel: item.officeTel,
@@ -142,7 +158,7 @@ export async function GET(request: NextRequest) {
             item.email,
             item.mobilePhone,
             noteStr,
-            new Date(item.updatedAt),
+            `${item.updatedAt} 09:00:00`,
           ]
         );
       }
@@ -191,6 +207,7 @@ export async function POST(request: NextRequest) {
     const noteStr = JSON.stringify({
       category: body.category || '자사',
       companyName: body.companyName || 'MPSI (원청)',
+      position: String(body.position || '').trim(),
       taskRole: body.taskRole || '',
       relatedPjt: body.relatedPjt || '',
       officeTel: body.officeTel || '',
@@ -203,7 +220,7 @@ export async function POST(request: NextRequest) {
         "EnterpriseID", "SiteID", "PlantID", "PersonnelID", "PersonnelName",
         "DepartmentID", "EmploymentStatusType", "PersonInChargeEmail",
         "PersonInChargeDialNumber", "Note", "CreationDateTime"
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW() AT TIME ZONE 'Asia/Seoul')
       RETURNING *
     `;
 
@@ -236,9 +253,27 @@ export async function POST(request: NextRequest) {
 export async function PUT(request: NextRequest) {
   try {
     const body = await request.json();
+    // 기존 Note JSON의 계정 정보(passwordHash, roleId 등)를 보존하면서 병합
+    let existingNote: Record<string, any> = {};
+    if (body.id) {
+      const prevRes = await query(
+        'SELECT "Note" FROM "Personnel" WHERE "PersonnelSequenceNo" = $1',
+        [body.id]
+      );
+      if (prevRes.rows[0]?.Note) {
+        try {
+          existingNote = JSON.parse(prevRes.rows[0].Note);
+        } catch {
+          existingNote = {};
+        }
+      }
+    }
+
     const noteStr = JSON.stringify({
+      ...existingNote,
       category: body.category || '자사',
       companyName: body.companyName || '',
+      position: String(body.position || '').trim(),
       taskRole: body.taskRole || '',
       relatedPjt: body.relatedPjt || '',
       officeTel: body.officeTel || '',
@@ -254,7 +289,7 @@ export async function PUT(request: NextRequest) {
         "PersonInChargeEmail" = $4,
         "PersonInChargeDialNumber" = $5,
         "Note" = $6,
-        "ModificationDateTime" = NOW()
+        "ModificationDateTime" = NOW() AT TIME ZONE 'Asia/Seoul'
       WHERE "PersonnelSequenceNo" = $7
       RETURNING *
     `;
@@ -294,7 +329,7 @@ export async function DELETE(request: NextRequest) {
     // 물리 삭제 대신 재직유형을 '퇴사'로 변경 (Soft Delete)
     await query(
       `UPDATE "Personnel" 
-       SET "EmploymentStatusType" = '퇴사', "ModificationDateTime" = NOW() 
+       SET "EmploymentStatusType" = '퇴사', "ModificationDateTime" = NOW() AT TIME ZONE 'Asia/Seoul' 
        WHERE "PersonnelSequenceNo" = $1`,
       [Number(id)]
     );

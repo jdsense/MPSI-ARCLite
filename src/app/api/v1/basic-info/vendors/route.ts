@@ -5,6 +5,17 @@ import { query } from '@/lib/db';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
+function formatLocalDate(val: any): string {
+  if (!val) return '';
+  if (typeof val === 'string') return val.slice(0, 10);
+  const d = val instanceof Date ? val : new Date(val);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 const initialVendorsSeed = [
   {
     vendorCode: "C-HK-001",
@@ -116,17 +127,106 @@ const initialVendorsSeed = [
   },
 ];
 
+export type VendorTypeCode = 'CUSTOMER' | 'MOLD' | 'MASS' | 'BOTH';
+
+function vendorTypeToCategory(vType: VendorTypeCode): string {
+  switch (vType) {
+    case 'CUSTOMER':
+      return '고객사';
+    case 'MOLD':
+      return '금형 협력사';
+    case 'MASS':
+      return '양산 협력사';
+    case 'BOTH':
+    default:
+      return '공급업체(공통)';
+  }
+}
+
+function categoryToVendorType(category?: string, vendorCode?: string): VendorTypeCode {
+  if (category === '고객사') return 'CUSTOMER';
+  if (category === '금형 협력사') return 'MOLD';
+  if (category === '양산 협력사') return 'MASS';
+  if (category === '공급업체(공통)' || category === '공급업체') return 'BOTH';
+  if (String(vendorCode || '').startsWith('C-')) return 'CUSTOMER';
+  return 'BOTH';
+}
+
+function parseNoteMeta(rawNote: any, vendorCode: string, vendorName: string): {
+  vendorType: VendorTypeCode;
+  bizType: string;
+  bizItem: string;
+} {
+  const noteStr = typeof rawNote === 'string' ? rawNote.trim() : '';
+  if (noteStr.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(noteStr);
+      if (parsed && typeof parsed === 'object') {
+        const vt: VendorTypeCode =
+          parsed.vendorType === 'CUSTOMER' ||
+          parsed.vendorType === 'MOLD' ||
+          parsed.vendorType === 'MASS' ||
+          parsed.vendorType === 'BOTH'
+            ? parsed.vendorType
+            : categoryToVendorType(parsed.category, vendorCode);
+        return {
+          vendorType: vt,
+          bizType: parsed.bizType || '제조업',
+          bizItem: parsed.bizItem || '',
+        };
+      }
+    } catch {
+      // fall through to legacy plain-text parsing
+    }
+  }
+
+  // 기존 일반 문자열 Note 데이터에 대한 하위 호환 추론
+  const code = vendorCode || '';
+  const name = vendorName || '';
+  let inferredType: VendorTypeCode = 'BOTH';
+
+  if (code.startsWith('C-')) {
+    inferredType = 'CUSTOMER';
+  } else if (name.includes('금형제작') || (name.includes('금형') && !name.includes('사출'))) {
+    inferredType = 'MOLD';
+  } else if (name.includes('사출양산') || name.includes('사출') || name.includes('뉴몰드') || name.includes('양산')) {
+    inferredType = 'MASS';
+  } else if (noteStr.includes('금형') && !noteStr.includes('사출성형') && !noteStr.includes('양산')) {
+    inferredType = 'MOLD';
+  } else if (noteStr.includes('사출') || noteStr.includes('양산')) {
+    inferredType = 'MASS';
+  } else {
+    inferredType = 'BOTH';
+  }
+
+  return {
+    vendorType: inferredType,
+    bizType: '제조업',
+    bizItem: noteStr || '정밀 제조/가공',
+  };
+}
+
+function serializeNoteMeta(vendorType: VendorTypeCode, bizType: string, bizItem: string): string {
+  return JSON.stringify({
+    vendorType,
+    bizType: bizType || '제조업',
+    bizItem: bizItem || '',
+  });
+}
+
 function mapRowToVendor(row: any) {
   const code = row.VendorID || '';
-  const isCust = code.startsWith('C-');
+  const name = row.VendorName || '';
+  const meta = parseNoteMeta(row.Note, code, name);
   return {
     id: Number(row.VendorPartyMasterSequenceNo),
-    category: isCust ? '고객사' : '공급업체',
+    vendorType: meta.vendorType,
+    category: vendorTypeToCategory(meta.vendorType),
     vendorCode: code,
-    companyName: row.VendorName || '',
+    companyName: name,
     bizRegNo: row.BusinessRegistrationNumber || '',
-    bizType: '제조업',
-    bizItem: row.Note || '정밀 제조/가공',
+    bizType: meta.bizType,
+    bizItem: meta.bizItem,
     ceoName: row.RepresentativeName || '',
     country: row.CountryID || '대한민국',
     zipCode: row.PostalCode || '',
@@ -137,11 +237,7 @@ function mapRowToVendor(row: any) {
     email: row.PersonInChargeEmail || '',
     managerName: row.PersonInChargeName || '',
     isActive: row.UseIndicator !== false,
-    updatedAt: row.ModificationDateTime
-      ? new Date(row.ModificationDateTime).toISOString().split('T')[0]
-      : row.CreationDateTime
-      ? new Date(row.CreationDateTime).toISOString().split('T')[0]
-      : '',
+    updatedAt: formatLocalDate(row.ModificationDateTime || row.CreationDateTime),
   };
 }
 
@@ -187,7 +283,7 @@ export async function GET(request: NextRequest) {
             item.managerName,
             item.email,
             item.bizItem,
-            new Date(item.updatedAt),
+            `${item.updatedAt} 09:00:00`,
           ]
         );
       }
@@ -196,24 +292,6 @@ export async function GET(request: NextRequest) {
     let sql = 'SELECT * FROM "VendorPartyMaster" WHERE "EnterpriseID" = $1 AND ("UseIndicator" IS TRUE OR "UseIndicator" IS NULL)';
     const params: any[] = [enterpriseId];
     let paramIdx = 2;
-
-    const category = searchParams.get('category');
-    if (category && category !== 'ALL') {
-      if (category === '고객사') {
-        sql += ` AND "VendorID" LIKE 'C-%'`;
-      } else if (category === '공급업체') {
-        sql += ` AND "VendorID" NOT LIKE 'C-%'`;
-      }
-    }
-
-    const type = searchParams.get('type');
-    if (type === 'mass') {
-      // 사출양산처만 필터링 (금형제작 전용 및 고객사 제외)
-      sql += ` AND ("VendorName" LIKE '%사출%' OR "VendorName" LIKE '%양산%' OR "Note" LIKE '%사출%' OR "Note" LIKE '%양산%') AND "VendorName" NOT LIKE '%금형제작%' AND "VendorID" NOT LIKE 'C-%'`;
-    } else if (type === 'mold') {
-      // 금형제작처만 필터링
-      sql += ` AND ("VendorName" LIKE '%금형%' OR "Note" LIKE '%금형%') AND "VendorID" NOT LIKE 'C-%'`;
-    }
 
     const companyName = searchParams.get('companyName');
     if (companyName) {
@@ -232,7 +310,32 @@ export async function GET(request: NextRequest) {
     sql += ' ORDER BY "VendorPartyMasterSequenceNo" DESC';
 
     const res = await query(sql, params);
-    const vendors = res.rows.map(mapRowToVendor);
+    let vendors = res.rows.map(mapRowToVendor);
+
+    // 명시적 vendorType 기반 필터링 (고객사 / 금형 협력사 / 양산 협력사 / 공급업체(공통))
+    const category = searchParams.get('category');
+    if (category && category !== 'ALL') {
+      if (category === '고객사') {
+        vendors = vendors.filter((v) => v.vendorType === 'CUSTOMER');
+      } else if (category === '금형 협력사') {
+        vendors = vendors.filter((v) => v.vendorType === 'MOLD');
+      } else if (category === '양산 협력사') {
+        vendors = vendors.filter((v) => v.vendorType === 'MASS');
+      } else if (category === '공급업체(공통)') {
+        vendors = vendors.filter((v) => v.vendorType === 'BOTH');
+      } else if (category === '공급업체') {
+        vendors = vendors.filter((v) => v.vendorType !== 'CUSTOMER');
+      }
+    }
+
+    const type = searchParams.get('type');
+    if (type === 'mass') {
+      vendors = vendors.filter((v) => v.vendorType === 'MASS' || v.vendorType === 'BOTH');
+    } else if (type === 'mold') {
+      vendors = vendors.filter((v) => v.vendorType === 'MOLD' || v.vendorType === 'BOTH');
+    } else if (type === 'supplier') {
+      vendors = vendors.filter((v) => v.vendorType !== 'CUSTOMER');
+    }
 
     return NextResponse.json({
       success: true,
@@ -284,19 +387,28 @@ export async function POST(request: NextRequest) {
         "PostalCode", "BaseAddress", "DetailAddress", "DialNumber",
         "FaxNumber", "UseIndicator", "PersonInChargeName", "PersonInChargeEmail",
         "Note", "CreationDateTime"
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NOW())
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NOW() AT TIME ZONE 'Asia/Seoul')
       RETURNING *
     `;
+
+    const vendorType: VendorTypeCode =
+      body.vendorType === 'CUSTOMER' ||
+      body.vendorType === 'MOLD' ||
+      body.vendorType === 'MASS' ||
+      body.vendorType === 'BOTH'
+        ? body.vendorType
+        : categoryToVendorType(body.category, body.vendorCode);
+    const noteStr = serializeNoteMeta(vendorType, body.bizType || '제조업', body.bizItem || '');
 
     const params = [
       enterpriseId,
       'SITE_01',
       'PLANT_01',
-      body.vendorCode,
-      body.companyName,
+      String(body.vendorCode || '').trim(),
+      String(body.companyName || '').trim(),
       body.bizRegNo || '',
       body.ceoName || '',
-      body.country || '대한민국',
+      String(body.country || '').trim() || '대한민국',
       body.zipCode || '',
       body.baseAddress || '',
       body.detailAddress || '',
@@ -305,7 +417,7 @@ export async function POST(request: NextRequest) {
       body.isActive !== false,
       body.managerName || '',
       body.email || '',
-      body.bizItem || '',
+      noteStr,
     ];
 
     const result = await query(insertSql, params);
@@ -341,16 +453,25 @@ export async function PUT(request: NextRequest) {
         "PersonInChargeName" = $11,
         "PersonInChargeEmail" = $12,
         "Note" = $13,
-        "ModificationDateTime" = NOW()
+        "ModificationDateTime" = NOW() AT TIME ZONE 'Asia/Seoul'
       WHERE "VendorPartyMasterSequenceNo" = $14
       RETURNING *
     `;
+
+    const vendorType: VendorTypeCode =
+      body.vendorType === 'CUSTOMER' ||
+      body.vendorType === 'MOLD' ||
+      body.vendorType === 'MASS' ||
+      body.vendorType === 'BOTH'
+        ? body.vendorType
+        : categoryToVendorType(body.category, body.vendorCode);
+    const noteStr = serializeNoteMeta(vendorType, body.bizType || '제조업', body.bizItem || '');
 
     const params = [
       body.companyName,
       body.bizRegNo || '',
       body.ceoName || '',
-      body.country || '대한민국',
+      String(body.country || '').trim() || '대한민국',
       body.zipCode || '',
       body.baseAddress || '',
       body.detailAddress || '',
@@ -359,7 +480,7 @@ export async function PUT(request: NextRequest) {
       body.isActive !== false,
       body.managerName || '',
       body.email || '',
-      body.bizItem || '',
+      noteStr,
       body.id,
     ];
 
@@ -387,7 +508,7 @@ export async function DELETE(request: NextRequest) {
 
     // 물리 삭제 대신 UseIndicator 플래그를 FALSE(비활성)로 업데이트
     await query(
-      'UPDATE "VendorPartyMaster" SET "UseIndicator" = FALSE, "ModificationDateTime" = NOW() WHERE "VendorPartyMasterSequenceNo" = $1',
+      'UPDATE "VendorPartyMaster" SET "UseIndicator" = FALSE, "ModificationDateTime" = NOW() AT TIME ZONE \'Asia/Seoul\' WHERE "VendorPartyMasterSequenceNo" = $1',
       [Number(id)]
     );
 

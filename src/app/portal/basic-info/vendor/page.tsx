@@ -11,13 +11,22 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DateRangeFilter, isWithinDateRange, DatePresetType } from "@/components/common/date-range-filter";
 
-// 1. 업체 구분 타입 (8/14 엑셀 시트 반영)
-type CompanyCategory = "고객사" | "공급업체";
+// 1. 업체 구분 타입 (명시적 협력사 유형 분리)
+type CompanyCategory = "고객사" | "금형 협력사" | "양산 협력사" | "공급업체(공통)";
+type VendorTypeCode = "CUSTOMER" | "MOLD" | "MASS" | "BOTH";
+
+function categoryToVendorType(cat?: CompanyCategory): VendorTypeCode {
+  if (cat === "고객사") return "CUSTOMER";
+  if (cat === "금형 협력사") return "MOLD";
+  if (cat === "양산 협력사") return "MASS";
+  return "BOTH";
+}
 
 // 2. 업체 정보 인터페이스
 interface VendorCompanyItem {
   id: number;
-  category: CompanyCategory; // 구분: 고객사(C시작), 공급업체(S시작)
+  vendorType?: VendorTypeCode;
+  category: CompanyCategory; // 구분: 고객사, 금형 협력사, 양산 협력사, 공급업체(공통)
   vendorCode: string;        // 식별자 (C-001 / S-001)
   companyName: string;       // 업체명
   bizRegNo: string;          // 사업자번호
@@ -80,7 +89,7 @@ const initialVendors: VendorCompanyItem[] = [
   },
   {
     id: 3,
-    category: "공급업체",
+    category: "금형 협력사",
     vendorCode: "S-WS-001",
     companyName: "우성정공 (금형제작)",
     bizRegNo: "131-86-12345",
@@ -100,7 +109,7 @@ const initialVendors: VendorCompanyItem[] = [
   },
   {
     id: 4,
-    category: "공급업체",
+    category: "양산 협력사",
     vendorCode: "S-NM-002",
     companyName: "뉴몰드 (사출양산)",
     bizRegNo: "134-81-67890",
@@ -120,7 +129,7 @@ const initialVendors: VendorCompanyItem[] = [
   },
   {
     id: 5,
-    category: "공급업체",
+    category: "금형 협력사",
     vendorCode: "S-DH-003",
     companyName: "대한금형(주) (금형제작)",
     bizRegNo: "128-81-99887",
@@ -140,7 +149,7 @@ const initialVendors: VendorCompanyItem[] = [
   },
   {
     id: 6,
-    category: "공급업체",
+    category: "양산 협력사",
     vendorCode: "S-KP-004",
     companyName: "(주)한국정밀사출 (사출양산)",
     bizRegNo: "135-86-44332",
@@ -160,7 +169,7 @@ const initialVendors: VendorCompanyItem[] = [
   },
   {
     id: 7,
-    category: "공급업체",
+    category: "공급업체(공통)",
     vendorCode: "S-LGC-003",
     companyName: "LG화학 (소재사업부)",
     bizRegNo: "107-86-15200",
@@ -197,7 +206,8 @@ export default function VendorManagementPage() {
 
   // 폼 상태
   const [formState, setFormState] = useState<Partial<VendorCompanyItem>>({
-    category: "공급업체",
+    category: "금형 협력사",
+    vendorType: "MOLD",
     vendorCode: "",
     companyName: "",
     bizRegNo: "",
@@ -224,7 +234,9 @@ export default function VendorManagementPage() {
       if (filterCompanyName) params.set("companyName", filterCompanyName);
       if (filterBizRegNo) params.set("bizRegNo", filterBizRegNo);
 
-      const res = await fetch(`/api/v1/basic-info/vendors?${params.toString()}`);
+      const res = await fetch(`/api/v1/basic-info/vendors?${params.toString()}`, {
+        cache: "no-store",
+      });
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
         setData(json.data);
@@ -261,13 +273,18 @@ export default function VendorManagementPage() {
     }, 0);
   };
 
-  // 구분 변경 시 식별자(코드) 자동 추천 (8/14 엑셀: 고객사 C시작, 공급업체 S시작)
+  // 구분 변경 시 식별자(코드) 자동 추천 (신규 등록 시에만 코드 변경)
   const handleCategoryChange = (cat: CompanyCategory) => {
-    const prefix = cat === "고객사" ? "C-" : "S-";
-    const nextCode = `${prefix}NEW-0${data.length + 1}`;
+    const vType = categoryToVendorType(cat);
+    const prefix =
+      cat === "고객사" ? "C-" : cat === "금형 협력사" ? "S-M-" : cat === "양산 협력사" ? "S-P-" : "S-";
+    const nextCode = isNewRegister
+      ? `${prefix}${String(Date.now()).slice(-4)}`
+      : formState.vendorCode;
     setFormState({
       ...formState,
       category: cat,
+      vendorType: vType,
       vendorCode: nextCode,
     });
   };
@@ -276,12 +293,13 @@ export default function VendorManagementPage() {
   const handleOpenNewModal = () => {
     setIsNewRegister(true);
     setFormState({
-      category: "공급업체",
-      vendorCode: `S-NEW-0${data.length + 1}`,
+      category: "금형 협력사",
+      vendorType: "MOLD",
+      vendorCode: `S-M-${String(Date.now()).slice(-4)}`,
       companyName: "",
       bizRegNo: "",
       bizType: "제조업",
-      bizItem: "자동차 플라스틱 사출 부품",
+      bizItem: "",
       ceoName: "",
       country: "대한민국",
       zipCode: "",
@@ -325,6 +343,8 @@ export default function VendorManagementPage() {
         const json = await res.json();
         if (json.success) {
           alert(`[${formState.companyName}] 업체 마스터 정보가 등록되었습니다.`);
+          setIsModalOpen(false);
+          await fetchVendors();
         } else {
           alert(`등록 실패: ${json.error}`);
         }
@@ -337,12 +357,12 @@ export default function VendorManagementPage() {
         const json = await res.json();
         if (json.success) {
           alert(`[${formState.companyName}] 업체 정보가 수정되었습니다.`);
+          setIsModalOpen(false);
+          await fetchVendors();
         } else {
           alert(`수정 실패: ${json.error}`);
         }
       }
-      setIsModalOpen(false);
-      await fetchVendors();
     } catch (err: any) {
       alert(`저장 중 오류: ${err.message}`);
     }
@@ -373,8 +393,12 @@ export default function VendorManagementPage() {
     switch (cat) {
       case "고객사":
         return "bg-purple-100 text-purple-800 border-purple-300 dark:bg-purple-950 dark:text-purple-300";
-      case "공급업체":
+      case "금형 협력사":
+        return "bg-indigo-100 text-indigo-800 border-indigo-300 dark:bg-indigo-950 dark:text-indigo-300";
+      case "양산 협력사":
         return "bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300";
+      case "공급업체(공통)":
+        return "bg-sky-100 text-sky-800 border-sky-300 dark:bg-sky-950 dark:text-sky-300";
       default:
         return "bg-zinc-100 text-zinc-700 border-zinc-300 dark:bg-zinc-800 dark:text-zinc-300";
     }
@@ -400,15 +424,17 @@ export default function VendorManagementPage() {
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
           <div className="flex flex-col gap-1">
-            <span className="text-zinc-600 dark:text-zinc-400 font-medium">구분 (8/14 검토안)</span>
+            <span className="text-zinc-600 dark:text-zinc-400 font-medium">업체 구분</span>
             <select
               value={filterCategory}
               onChange={(e) => setFilterCategory(e.target.value)}
               className="h-7 rounded-md border bg-transparent px-2 text-xs font-bold"
             >
               <option value="ALL">전체 구분</option>
+              <option value="금형 협력사">금형 협력사 (금형제작)</option>
+              <option value="양산 협력사">양산 협력사 (사출양산)</option>
+              <option value="공급업체(공통)">공급업체(공통)</option>
               <option value="고객사">고객사 (C시작 코드)</option>
-              <option value="공급업체">공급업체 (S시작 코드)</option>
             </select>
           </div>
           <div className="flex flex-col gap-1">
@@ -586,12 +612,14 @@ export default function VendorManagementPage() {
                 <div>
                   <label className="block text-zinc-600 font-bold mb-1">업체 구분 <span className="text-red-500">*</span></label>
                   <select
-                    value={formState.category || "공급업체"}
+                    value={formState.category || "금형 협력사"}
                     onChange={(e) => handleCategoryChange(e.target.value as CompanyCategory)}
                     className="h-7 w-full rounded border bg-white dark:bg-zinc-900 px-2 text-xs font-bold text-sky-700"
                   >
+                    <option value="금형 협력사">금형 협력사 (금형 외주처 연동)</option>
+                    <option value="양산 협력사">양산 협력사 (양산 외주처 연동)</option>
+                    <option value="공급업체(공통)">공급업체(공통) (금형·양산 모두 연동)</option>
                     <option value="고객사">고객사 (C시작 코드)</option>
-                    <option value="공급업체">공급업체 (S시작 코드)</option>
                   </select>
                 </div>
                 <div>
@@ -664,8 +692,9 @@ export default function VendorManagementPage() {
                   <div>
                     <label className="block text-zinc-500 mb-1">국가</label>
                     <Input 
-                      value={formState.country || "대한민국"} 
+                      value={formState.country ?? ""} 
                       onChange={(e) => setFormState({ ...formState, country: e.target.value })}
+                      placeholder="예: 대한민국, 미국, 일본, 중국, 베트남"
                       className="h-7 text-xs bg-white"
                     />
                   </div>

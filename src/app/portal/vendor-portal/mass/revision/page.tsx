@@ -450,19 +450,10 @@ export default function VendorMassPmRevisionPage() {
       return;
     }
     const content = revFileInput.trim() ? `[${revFileInput.trim()}] ${revMemoInput.trim()}` : revMemoInput.trim();
+    // addMemo 내부에서 MPSI로 알림 1회 발송 (중복 발송 제거)
     await addMemo(selectedProject.id, "REVISION", content, currentVendor, {
       fileName: revFileInput.trim() || undefined,
       fileUrl: revFileUrl || undefined,
-    });
-
-    addNotification({
-      menuName: "양산외주 - PM 및 설변관리",
-      menuPath: "/portal/vendor-portal/mass/revision",
-      senderCompany: currentVendor,
-      senderName: currentVendor,
-      content: `[${selectedProject.projectNo} 설계변경(E채번) 메모] ${content}`,
-      projectNo: selectedProject.projectNo,
-      targetRole: "MPSI",
     });
 
     setRevMemoInput("");
@@ -506,17 +497,8 @@ export default function VendorMassPmRevisionPage() {
       alert("업무 이력 메모를 입력해 주세요.");
       return;
     }
+    // addMemo 내부에서 MPSI로 알림 1회 발송 (중복 발송 제거)
     await addMemo(selectedProject.id, "PM", pmMemoInput.trim(), currentVendor);
-
-    addNotification({
-      menuName: "양산외주 - PM 및 설변관리",
-      menuPath: "/portal/vendor-portal/mass/revision",
-      senderCompany: currentVendor,
-      senderName: currentVendor,
-      content: `[${selectedProject.projectNo} / ${selectedProject.productName} PM메모] ${pmMemoInput.trim()}`,
-      projectNo: selectedProject.projectNo,
-      targetRole: "MPSI",
-    });
 
     setPmMemoInput("");
     showToast("PM 공정 업무 이력 메모가 DB에 영구 저장되었습니다.");

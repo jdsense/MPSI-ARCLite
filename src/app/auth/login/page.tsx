@@ -305,9 +305,11 @@ export default function LoginPage() {
                   <span className="font-bold text-white text-xs">
                     {currentMeta.label} ({currentMeta.sub})
                   </span>
-                  <span className="text-[10px] px-1.5 py-0.2 rounded font-mono font-bold bg-sky-500/20 text-sky-300 border border-sky-400/40">
-                    {currentMeta.defaultVendor}
-                  </span>
+                  {currentMeta.key !== "mold" && currentMeta.key !== "mass" && (
+                    <span className="text-[10px] px-1.5 py-0.2 rounded font-mono font-bold bg-sky-500/20 text-sky-300 border border-sky-400/40">
+                      {currentMeta.defaultVendor}
+                    </span>
+                  )}
                 </div>
                 <p className="text-[11px] text-blue-200/70 mt-0.5 leading-snug">
                   {currentMeta.description}

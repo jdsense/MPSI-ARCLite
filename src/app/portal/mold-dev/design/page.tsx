@@ -22,7 +22,7 @@ import {
   getStepUrl,
   ProjectItem 
 } from "@/lib/project-store";
-import { MOLD_VENDOR_LIST } from "@/lib/role-store";
+import { useDbVendors } from "@/hooks/use-db-vendors";
 import { 
   useMoldDesignStore, 
   DrawingDesignItem, 
@@ -49,6 +49,7 @@ export default function ProductReviewAndMoldDesignPage() {
   } = useMoldDesignStore();
 
   const { projects, updateStep } = useProjectMaster();
+  const { moldVendors: dbMoldVendors } = useDbVendors();
 
   // 검색 필터 상태
   const [filterProjectNo, setFilterProjectNo] = useState("");
@@ -493,9 +494,10 @@ export default function ProductReviewAndMoldDesignPage() {
               className="h-7 rounded-md border bg-transparent px-2 text-xs"
             >
               <option value="ALL">전체 제작처</option>
-              {MOLD_VENDOR_LIST.map((v) => (
+              <option value="MPSI 자체제작팀">MPSI 자체제작팀 (자체제작)</option>
+              {dbMoldVendors.map((v) => (
                 <option key={v.id} value={v.name}>
-                  {v.name} ({v.type === "IN_HOUSE" ? "자체제작" : "외주"})
+                  {v.name} (외주)
                 </option>
               ))}
             </select>

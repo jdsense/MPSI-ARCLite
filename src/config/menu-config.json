@@ -355,18 +355,5 @@
         ]
       }
     ]
-  },
-  {
-    "id": "delivery-status",
-    "groupTitle": "MPSI 메인 공정 메뉴",
-    "title": "배송현황",
-    "icon": "Truck",
-    "isGroupMenu": false,
-    "url": "/portal/delivery-status",
-    "roles": [
-      "ADMIN",
-      "MPSI"
-    ],
-    "submenus": []
   }
 ]

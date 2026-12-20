@@ -287,6 +287,8 @@ export default function EmployeeManagementPage() {
         const json = await res.json();
         if (json.success) {
           alert(`[${formState.name}] 사원 정보가 등록되었습니다.`);
+          setIsModalOpen(false);
+          await fetchEmployees();
         } else {
           alert(`등록 실패: ${json.error}`);
         }
@@ -299,12 +301,12 @@ export default function EmployeeManagementPage() {
         const json = await res.json();
         if (json.success) {
           alert(`[${formState.name}] 사원 정보가 수정되었습니다.`);
+          setIsModalOpen(false);
+          await fetchEmployees();
         } else {
           alert(`수정 실패: ${json.error}`);
         }
       }
-      setIsModalOpen(false);
-      await fetchEmployees();
     } catch (err: any) {
       alert(`저장 중 오류: ${err.message}`);
     }

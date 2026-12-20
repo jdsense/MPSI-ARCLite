@@ -132,13 +132,13 @@ export default function ProjectStatus13StepsPage() {
     // 1. 기초정보 등록 품목 DB 연동
     reloadRegisteredItems();
 
-    // 2. 실제 협력업체(외주업체) DB 연동
+    // 2. 실제 협력업체(외주업체) DB 연동 (업체 구분 vendorType 기준)
     fetch(`/api/v1/basic-info/vendors?t=${Date.now()}`, { cache: "no-store" })
       .then((res) => res.json())
       .then((json) => {
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-          const vendors: DbVendorOption[] = json.data
-            .filter((v: any) => v.category === "공급업체" || !String(v.vendorCode).startsWith("C-"))
+          const allDb = json.data
+            .filter((v: any) => v.vendorType !== "CUSTOMER" && v.category !== "고객사")
             .map((v: any) => ({
               id: v.id,
               vendorCode: v.vendorCode,
@@ -146,27 +146,18 @@ export default function ProjectStatus13StepsPage() {
               managerName: v.managerName,
               bizItem: v.bizItem,
               category: v.category,
+              vendorType: v.vendorType || "BOTH",
             }));
 
-          // 금형 제작 협력사: 이름이나 종목에 '금형', '정공' 포함 (사출양산 전용 업체 제외)
-          const mList = vendors.filter((v) => {
-            const cName = v.companyName || "";
-            const bItem = v.bizItem || "";
-            return (cName.includes("금형") || cName.includes("정공") || bItem.includes("금형제작")) &&
-                   !cName.includes("사출양산");
-          });
-          setDbMoldVendors(mList.length > 0 ? mList : vendors);
+          const mList = allDb.filter(
+            (v: any) => v.vendorType === "MOLD" || v.vendorType === "BOTH"
+          );
+          setDbMoldVendors(mList);
 
-          // 사출 양산 협력사: 이름이나 종목에 '사출', '몰드', '양산' 포함 (금형제작 전용 업체 제외)
-          const sList = vendors.filter((v) => {
-            const cName = v.companyName || "";
-            const bItem = v.bizItem || "";
-            if (cName.includes("금형제작") || (cName.includes("금형") && !cName.includes("사출"))) {
-              return false;
-            }
-            return cName.includes("사출") || cName.includes("뉴몰드") || cName.includes("몰드") || cName.includes("양산") || bItem.includes("사출성형") || bItem.includes("양산");
-          });
-          setDbMassVendors(sList.length > 0 ? sList : vendors);
+          const sList = allDb.filter(
+            (v: any) => v.vendorType === "MASS" || v.vendorType === "BOTH"
+          );
+          setDbMassVendors(sList);
         }
       })
       .catch((err) => console.error("Failed to load basic-info vendors:", err));

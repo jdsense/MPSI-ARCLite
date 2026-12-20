@@ -28,7 +28,8 @@ export interface MoldVendorQuoteSubmission {
   quotationFileSize?: string;             // 파일 크기
   quotationFileUrl?: string;              // 파일 다운로드/접근 URL (/uploads/...)
   downloadUrl?: string;                   // 다운로드 스트리밍 URL
-  vendorNotes?: string;                   // 공급업체 작성 메모
+  vendorNotes?: string;                   // 공급업체 특기사항 (선택 입력)
+  latestMemo?: string;                    // 최신 견적 제출/수정 메모
   mpsiReplies: {                          // 공급업체 메모에 대한 MPSI 답변
     id: string;
     author: string;
@@ -443,8 +444,12 @@ export function useMoldQuotationStore() {
       if ((a.includes("대한") || a.includes("daehan")) && (b.includes("대한") || b.includes("daehan"))) return true;
       return a === b || a.includes(b) || b.includes(a);
     });
+    const trimmedNotes = (submission.vendorNotes ?? "").trim();
+    const trimmedMemo = (submission.vendorMemo ?? "").trim();
+    const prevQuote = vqIndex >= 0 ? existingQuotes[vqIndex] : undefined;
+
     const newSubmissionItem: MoldVendorQuoteSubmission = {
-      id: vqIndex >= 0 ? existingQuotes[vqIndex].id : `vq-${Date.now()}`,
+      id: prevQuote ? prevQuote.id : `vq-${Date.now()}`,
       vendorName: submission.vendorName,
       submittedDate: dateStr,
       availableMfgDays: Number(submission.availableMfgDays || currentItem.targetMfgDays || 40),
@@ -457,8 +462,9 @@ export function useMoldQuotationStore() {
       quotationFileSize: submission.quotationFileSize || "2.1 MB",
       quotationFileUrl: submission.quotationFileUrl,
       downloadUrl: submission.downloadUrl,
-      vendorNotes: submission.vendorNotes || submission.vendorMemo || "",
-      mpsiReplies: vqIndex >= 0 ? existingQuotes[vqIndex].mpsiReplies : [],
+      vendorNotes: trimmedNotes,
+      latestMemo: trimmedMemo || prevQuote?.latestMemo || "",
+      mpsiReplies: prevQuote ? prevQuote.mpsiReplies : [],
       status: "제출완료",
     };
 
@@ -488,7 +494,7 @@ export function useMoldQuotationStore() {
       quotationFileUrl: submission.quotationFileUrl || currentItem.quotationFileUrl,
       downloadUrl: submission.downloadUrl || currentItem.downloadUrl,
       targetT1Date: submission.targetT1Date || currentItem.targetT1Date,
-      vendorNotes: submission.vendorNotes || currentItem.vendorNotes || "",
+      vendorNotes: trimmedNotes || trimmedMemo || "",
       status: "외주견적제출",
       submittedDate: dateStr,
       vendorQuotes: updatedVendorQuotes,

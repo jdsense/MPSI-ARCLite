@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { CurrencyInput } from "@/components/ui/currency-input";
 import { DateRangeFilter, isWithinDateRange, DatePresetType } from "@/components/common/date-range-filter";
 import { useProjectMaster, deriveQuoteNoFromProjectNo } from "@/lib/project-store";
-import { MOLD_VENDOR_LIST, MASS_VENDOR_LIST } from "@/lib/role-store";
+import { useDbVendors } from "@/hooks/use-db-vendors";
 import { sendAppNotification } from "@/lib/notification-store";
 
 // 1. 원청사 견적 진행 상태
@@ -581,6 +581,7 @@ function triggerActualFileDownload(
 export default function QuotationPage() {
   const router = useRouter();
   const { projects, updateStep, addProject } = useProjectMaster();
+  const { moldVendors: dbMoldVendors, massVendors: dbMassVendors } = useDbVendors();
   const [data, setDataState] = useState<PrimeQuotationItem[]>(() => getStoredPrimeQuotations());
 
   const setData = (updater: PrimeQuotationItem[] | ((prev: PrimeQuotationItem[]) => PrimeQuotationItem[])) => {
@@ -2610,24 +2611,28 @@ export default function QuotationPage() {
                       <span>금형 제작 사전 의뢰처 (MpsiMoldQuotation)</span>
                     </div>
                     <div className="flex flex-wrap gap-1.5 mt-0.5">
-                      {MOLD_VENDOR_LIST.filter((v) => !v.isSelf).map((vendor) => {
-                        const checked = preReviewForm.moldVendors.includes(vendor.name);
-                        return (
-                          <button
-                            key={vendor.id}
-                            type="button"
-                            onClick={() => togglePreReviewVendor("mold", vendor.name)}
-                            className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors flex items-center gap-1 ${
-                              checked
-                                ? "bg-purple-600 text-white border-purple-700 shadow-2xs"
-                                : "bg-zinc-50 text-zinc-700 border-zinc-300 hover:bg-purple-50"
-                            }`}
-                          >
-                            {checked && <Check className="h-3 w-3" />}
-                            <span>{vendor.name}</span>
-                          </button>
-                        );
-                      })}
+                      {dbMoldVendors.length === 0 ? (
+                        <span className="text-[11px] text-zinc-400">등록된 금형 협력사가 없습니다.</span>
+                      ) : (
+                        dbMoldVendors.map((vendor) => {
+                          const checked = preReviewForm.moldVendors.includes(vendor.name);
+                          return (
+                            <button
+                              key={vendor.id}
+                              type="button"
+                              onClick={() => togglePreReviewVendor("mold", vendor.name)}
+                              className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors flex items-center gap-1 ${
+                                checked
+                                  ? "bg-purple-600 text-white border-purple-700 shadow-2xs"
+                                  : "bg-zinc-50 text-zinc-700 border-zinc-300 hover:bg-purple-50"
+                              }`}
+                            >
+                              {checked && <Check className="h-3 w-3" />}
+                              <span>{vendor.name}</span>
+                            </button>
+                          );
+                        })
+                      )}
                     </div>
                   </div>
 
@@ -2638,24 +2643,28 @@ export default function QuotationPage() {
                       <span>양산 사출 사전 의뢰처 (MpsiMassQuotation)</span>
                     </div>
                     <div className="flex flex-wrap gap-1.5 mt-0.5">
-                      {MASS_VENDOR_LIST.filter((v) => !v.isSelf).map((vendor) => {
-                        const checked = preReviewForm.massVendors.includes(vendor.name);
-                        return (
-                          <button
-                            key={vendor.id}
-                            type="button"
-                            onClick={() => togglePreReviewVendor("mass", vendor.name)}
-                            className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors flex items-center gap-1 ${
-                              checked
-                                ? "bg-emerald-600 text-white border-emerald-700 shadow-2xs"
-                                : "bg-zinc-50 text-zinc-700 border-zinc-300 hover:bg-emerald-50"
-                            }`}
-                          >
-                            {checked && <Check className="h-3 w-3" />}
-                            <span>{vendor.name}</span>
-                          </button>
-                        );
-                      })}
+                      {dbMassVendors.length === 0 ? (
+                        <span className="text-[11px] text-zinc-400">등록된 양산 협력사가 없습니다.</span>
+                      ) : (
+                        dbMassVendors.map((vendor) => {
+                          const checked = preReviewForm.massVendors.includes(vendor.name);
+                          return (
+                            <button
+                              key={vendor.id}
+                              type="button"
+                              onClick={() => togglePreReviewVendor("mass", vendor.name)}
+                              className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors flex items-center gap-1 ${
+                                checked
+                                  ? "bg-emerald-600 text-white border-emerald-700 shadow-2xs"
+                                  : "bg-zinc-50 text-zinc-700 border-zinc-300 hover:bg-emerald-50"
+                              }`}
+                            >
+                              {checked && <Check className="h-3 w-3" />}
+                              <span>{vendor.name}</span>
+                            </button>
+                          );
+                        })
+                      )}
                     </div>
                   </div>
                 </div>
@@ -3404,7 +3413,8 @@ export default function QuotationPage() {
                             className="w-full h-7 rounded-md border bg-white dark:bg-zinc-900 px-2 text-xs font-bold"
                           >
                             <option value="">-- 선택 안함 --</option>
-                            {MOLD_VENDOR_LIST.map((v) => (
+                            <option value="MPSI 자체제작팀">MPSI 자체제작팀</option>
+                            {dbMoldVendors.map((v) => (
                               <option key={v.id} value={v.name}>
                                 {v.name}{selectedItem.preReviewInfo?.moldVendors.includes(v.name) ? " (사전의뢰)" : ""}
                               </option>
@@ -3419,7 +3429,8 @@ export default function QuotationPage() {
                             className="w-full h-7 rounded-md border bg-white dark:bg-zinc-900 px-2 text-xs font-bold"
                           >
                             <option value="">-- 선택 안함 --</option>
-                            {MASS_VENDOR_LIST.map((v) => (
+                            <option value="MPSI 자체사출라인">MPSI 자체사출라인</option>
+                            {dbMassVendors.map((v) => (
                               <option key={v.id} value={v.name}>
                                 {v.name}{selectedItem.preReviewInfo?.massVendors.includes(v.name) ? " (사전의뢰)" : ""}
                               </option>

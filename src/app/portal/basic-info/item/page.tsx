@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { 
   Search, RefreshCw, Package, Plus, 
   Eye, X, Check, FileText, Download, 
-  Boxes, ShieldCheck, Tag, Layers, Edit3, 
+  ShieldCheck, Tag, Layers, Edit3, 
   Trash2, ArrowRightLeft, DollarSign, Calendar, Lock, Loader2,
   SlidersHorizontal, Settings
 } from "lucide-react";
@@ -138,7 +138,6 @@ export default function ItemManagementPage() {
   const [filterCategory, setFilterCategory] = useState<string>("ALL");
   const [filterItemName, setFilterItemName] = useState<string>("");
   const [filterItemCode, setFilterItemCode] = useState<string>("");
-  const [filterWarehouse, setFilterWarehouse] = useState<string>("ALL");
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
   const [selectedDatePreset, setSelectedDatePreset] = useState<DatePresetType>("all");
@@ -199,7 +198,6 @@ export default function ItemManagementPage() {
     setFilterCategory("ALL");
     setFilterItemName("");
     setFilterItemCode("");
-    setFilterWarehouse("ALL");
     setFilterDateFrom("");
     setFilterDateTo("");
     setSelectedDatePreset("all");
@@ -212,65 +210,29 @@ export default function ItemManagementPage() {
     }, 0);
   };
 
-  // 품목 구분 변경 시 창고 및 검사 기본값 자동 매핑
+  // 품목 구분 변경 시 용도 기본값 자동 매핑
   const handleCategoryChange = (cat: ItemCategory) => {
-    let inWh = "A구역 (판매완제품)";
-    let outWh = "A구역 (판매완제품)";
-    let iqc = false;
-    let oqc = true;
     let desc = "자사/외주 생산 후 판매 완제품";
 
     if (cat === "구매완제품") {
-      inWh = "B구역 (구매완제품)";
-      outWh = "B구역 (구매완제품)";
-      iqc = true;
-      oqc = true;
       desc = "외주 매입해서 판매";
     } else if (cat === "원재료") {
-      inWh = "C구역 (원재료 보관고)";
-      outWh = "C구역 (원재료 보관고)";
-      iqc = true;
-      oqc = false;
       desc = "외주 매입해서 사출 성형 생산에 투입 사용";
     } else if (cat === "판매반제품") {
-      inWh = "D구역 (판매반제품)";
-      outWh = "D구역 (판매반제품)";
-      iqc = false;
-      oqc = true;
       desc = "자사/외주 생산 후 반제품 상태로 판매";
     } else if (cat === "구매반제품") {
-      inWh = "E구역 (구매반제품)";
-      outWh = "E구역 (구매반제품)";
-      iqc = true;
-      oqc = false;
       desc = "외주 매입해서 조립/인서트 가공 후 판매";
     } else if (cat === "부품") {
-      inWh = "F구역 (부품 보관고)";
-      outWh = "F구역 (부품 보관고)";
-      iqc = true;
-      oqc = false;
       desc = "기계 및 금형 유지보수(PM)용 매입 부품";
     } else if (cat === "부자재") {
-      inWh = "G구역 (부자재 창고)";
-      outWh = "G구역 (부자재 창고)";
-      iqc = true;
-      oqc = false;
       desc = "생산 및 완제품 포장, 밴딩용 매입 부자재";
     } else if (cat === "소모품") {
-      inWh = "G구역 (부자재 창고)";
-      outWh = "G구역 (부자재 창고)";
-      iqc = false;
-      oqc = false;
       desc = "생산/설비 운영에 간접적으로 사용되는 소모품";
     }
 
     setFormState({
       ...formState,
       category: cat,
-      inboundWarehouse: inWh,
-      outboundWarehouse: outWh,
-      requireIqc: iqc,
-      requireOqc: oqc,
       usageDesc: desc,
     });
   };
@@ -287,10 +249,10 @@ export default function ItemManagementPage() {
       unitPrice: 0,
       isPriceFixed: true,
       drawingNo: "DWG-NEW-01",
-      inboundWarehouse: "A구역 (판매완제품)",
-      outboundWarehouse: "A구역 (판매완제품)",
+      inboundWarehouse: "",
+      outboundWarehouse: "",
       requireIqc: false,
-      requireOqc: true,
+      requireOqc: false,
       usageDesc: "자사/외주 생산 후 판매 완제품 (MES DB 연동)",
     });
     setIsModalOpen(true);
@@ -455,16 +417,7 @@ export default function ItemManagementPage() {
               className="h-7 text-xs font-mono" 
             />
           </div>
-          <div className="md:col-span-2 flex flex-col gap-1">
-            <span className="text-zinc-600 dark:text-zinc-400 font-medium text-[11px]">입고 창고</span>
-            <Input 
-              value={filterWarehouse === "ALL" ? "" : filterWarehouse} 
-              onChange={(e) => setFilterWarehouse(e.target.value || "ALL")} 
-              placeholder="" 
-              className="h-7 text-xs" 
-            />
-          </div>
-          <div className="md:col-span-4 flex items-center justify-end gap-1.5">
+          <div className="md:col-span-6 flex items-center justify-end gap-1.5">
             <Button 
               onClick={() => alert("검색 조건 설정 창이 열립니다.")} 
               variant="outline" 
@@ -524,10 +477,6 @@ export default function ItemManagementPage() {
                 <th className="p-1.5 border-r border-slate-700 min-w-[90px] text-right">기준단가</th>
                 <th className="p-1.5 border-r border-slate-700 min-w-[60px] text-center">단위</th>
                 <th className="p-1.5 border-r border-slate-700 min-w-[110px]">도면번호</th>
-                <th className="p-1.5 border-r border-slate-700 min-w-[100px]">입고 창고</th>
-                <th className="p-1.5 border-r border-slate-700 min-w-[100px]">출고 창고</th>
-                <th className="p-1.5 border-r border-slate-700 min-w-[70px] text-center">수입검사</th>
-                <th className="p-1.5 border-r border-slate-700 min-w-[70px] text-center">출하검사</th>
                 <th className="p-1.5 border-r border-slate-700 min-w-[70px] text-center">사용여부</th>
                 <th className="p-1.5 border-r border-slate-700 min-w-[90px] text-center">업데이트날짜</th>
                 <th className="p-1.5 min-w-[70px] text-center">관리</th>
@@ -559,16 +508,6 @@ export default function ItemManagementPage() {
 
                   <td className="p-1.5 border-r text-center font-mono">{row.unit || "EA"}</td>
                   <td className="p-1.5 border-r font-mono text-zinc-500 truncate max-w-[110px]" title={row.drawingNo}>{row.drawingNo || ""}</td>
-                  <td className="p-1.5 border-r truncate max-w-[100px]" title={row.inboundWarehouse}>{row.inboundWarehouse || ""}</td>
-                  <td className="p-1.5 border-r truncate max-w-[100px]" title={row.outboundWarehouse}>{row.outboundWarehouse || ""}</td>
-
-                  {/* 수입검사 / 출하검사 */}
-                  <td className="p-1.5 border-r text-center text-zinc-500">
-                    {row.requireIqc ? "Y" : ""}
-                  </td>
-                  <td className="p-1.5 border-r text-center text-zinc-500">
-                    {row.requireOqc ? "Y" : ""}
-                  </td>
 
                   {/* 사용여부 */}
                   <td className="p-1.5 border-r text-center font-medium text-zinc-700 dark:text-zinc-300">
@@ -736,76 +675,6 @@ export default function ItemManagementPage() {
                       placeholder="MES DB 연동 및 외주 투입 용도"
                       className="h-7 text-xs bg-white"
                     />
-                  </div>
-                </div>
-              </div>
-
-              {/* 3. 창고 구역(A~H) 및 수입/출하검사 여부 매핑 */}
-              <div className="border rounded p-3.5 flex flex-col gap-3 bg-sky-50/20 dark:bg-sky-950/10">
-                <h4 className="font-bold text-zinc-800 dark:text-zinc-100 flex items-center gap-1.5">
-                  <Boxes className="h-4 w-4 text-emerald-600" />
-                  입출고 창고 구역(A~H) 및 품질검사 매핑 (공정 10~140 연동)
-                </h4>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
-                  <div>
-                    <label className="block text-zinc-500 mb-1">입고 창고 구역</label>
-                    <select
-                      value={formState.inboundWarehouse || "A구역 (판매완제품)"}
-                      onChange={(e) => setFormState({ ...formState, inboundWarehouse: e.target.value })}
-                      className="h-7 w-full rounded border bg-white dark:bg-zinc-900 px-2 text-xs font-bold"
-                    >
-                      <option value="A구역 (판매완제품)">A구역 (판매완제품)</option>
-                      <option value="B구역 (구매완제품)">B구역 (구매완제품)</option>
-                      <option value="C구역 (원재료 보관고)">C구역 (원재료 보관고)</option>
-                      <option value="D구역 (판매반제품)">D구역 (판매반제품)</option>
-                      <option value="E구역 (구매반제품)">E구역 (구매반제품)</option>
-                      <option value="F구역 (부품 보관고)">F구역 (부품 보관고)</option>
-                      <option value="G구역 (부자재 창고)">G구역 (부자재 창고)</option>
-                      <option value="H구역 (외주양산 전용)">H구역 (외주양산 전용)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-zinc-500 mb-1">출고 창고 구역</label>
-                    <select
-                      value={formState.outboundWarehouse || "A구역 (판매완제품)"}
-                      onChange={(e) => setFormState({ ...formState, outboundWarehouse: e.target.value })}
-                      className="h-7 w-full rounded border bg-white dark:bg-zinc-900 px-2 text-xs font-bold"
-                    >
-                      <option value="A구역 (판매완제품)">A구역 (판매완제품)</option>
-                      <option value="B구역 (구매완제품)">B구역 (구매완제품)</option>
-                      <option value="C구역 (원재료 보관고)">C구역 (원재료 보관고)</option>
-                      <option value="D구역 (판매반제품)">D구역 (판매반제품)</option>
-                      <option value="E구역 (구매반제품)">E구역 (구매반제품)</option>
-                      <option value="F구역 (부품 보관고)">F구역 (부품 보관고)</option>
-                      <option value="G구역 (부자재 창고)">G구역 (부자재 창고)</option>
-                      <option value="H구역 (외주양산 전용)">H구역 (외주양산 전용)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-zinc-500 mb-1">수입검사(IQC) 대상</label>
-                    <select
-                      value={formState.requireIqc ? "Y" : "N"}
-                      onChange={(e) => setFormState({ ...formState, requireIqc: e.target.value === "Y" })}
-                      className="h-7 w-full rounded border bg-white dark:bg-zinc-900 px-2 text-xs font-bold text-emerald-700"
-                    >
-                      <option value="Y">Y (수입검사 필수 - 공정 20)</option>
-                      <option value="N">N (무검사 입고)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-zinc-500 mb-1">출하검사(OQC) 대상</label>
-                    <select
-                      value={formState.requireOqc ? "Y" : "N"}
-                      onChange={(e) => setFormState({ ...formState, requireOqc: e.target.value === "Y" })}
-                      className="h-7 w-full rounded border bg-white dark:bg-zinc-900 px-2 text-xs font-bold text-sky-700"
-                    >
-                      <option value="Y">Y (출하검사 필수 - 공정 90)</option>
-                      <option value="N">N (무검사 출하)</option>
-                    </select>
                   </div>
                 </div>
               </div>

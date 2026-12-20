@@ -125,32 +125,16 @@ export default function MoldTrialPage() {
   useEffect(() => {
     async function loadMassVendors() {
       try {
-        const res = await fetch("/api/v1/basic-info/vendors");
+        const res = await fetch(`/api/v1/basic-info/vendors?type=mass&t=${Date.now()}`, {
+          cache: "no-store",
+        });
         if (res.ok) {
           const json = await res.json();
-          if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-            // 공급업체 중 금형제작 전용을 제외하고 실제 사출/양산 관련 공급업체만 필터링
-            const massOnly = json.data.filter((v: any) => {
-              if (v.category !== "공급업체" && String(v.vendorCode).startsWith("C-")) return false;
-              const cName = v.companyName || "";
-              const bItem = v.bizItem || "";
-              if (cName.includes("금형제작") || (cName.includes("금형") && !cName.includes("사출"))) {
-                return false;
-              }
-              return (
-                cName.includes("사출") ||
-                cName.includes("뉴몰드") ||
-                cName.includes("몰드") ||
-                cName.includes("양산") ||
-                bItem.includes("사출") ||
-                bItem.includes("양산")
-              );
-            });
-
+          if (json.success && Array.isArray(json.data)) {
             // 순수 회사명으로 중복 없이 정제
             const map = new Map<string, { id: string; name: string }>();
-            massOnly.forEach((v: any) => {
-              const cleaned = cleanVendorName(v.companyName);
+            json.data.forEach((v: any) => {
+              const cleaned = cleanVendorName(v.companyName) || v.companyName;
               if (cleaned) {
                 map.set(cleaned, { id: String(v.vendorCode || v.id || cleaned), name: cleaned });
               }
@@ -362,23 +346,13 @@ export default function MoldTrialPage() {
   const handleApproveDoc = async (docKey: FinalDeliveryFile["key"]) => {
     verifyFinalDoc(currentProject.id, docKey, true, "MPSI", false);
     const doc = currentProject.finalDocuments.find(d => d.key === docKey);
+    // addMemoLog 내부에서 외주 금형처로 알림 1회 발송 (중복 발송 제거)
     addMemoLog(currentProject.id, {
       authorId: "mpsi-dev",
       authorName: "MPSI",
       company: "MPSI",
       tag: "서류승인",
       content: `5대 서류 [${doc?.label || docKey}] 승인 완료`,
-    });
-
-    // 외주 금형처로 승인 알림 발송 (사용자 이름 제외, 회사명 단독)
-    await sendAppNotification({
-      menuName: "금형 육성 및 시사출",
-      menuPath: "/portal/vendor-portal/mold/trial",
-      senderCompany: "MPSI",
-      content: `[${currentProject.projectNo}] MPSI에서 5대 서류 [${doc?.label || docKey}]를 승인하였습니다.`,
-      projectId: currentProject.projectNo,
-      targetRole: "VENDOR_MOLD",
-      targetVendorName: currentProject.moldVendor
     });
 
     // 5대 서류 전수 승인 완료 여부 확인
@@ -422,23 +396,13 @@ export default function MoldTrialPage() {
 
     verifyFinalDoc(currentProject.id, docKey, false, "MPSI", true, reason);
     const doc = currentProject.finalDocuments.find(d => d.key === docKey);
+    // addMemoLog 내부에서 외주 금형처로 알림 1회 발송 (중복 발송 제거)
     addMemoLog(currentProject.id, {
       authorId: "mpsi-dev",
       authorName: "MPSI",
       company: "MPSI",
       tag: "서류반려",
       content: `5대 서류 [${doc?.label || docKey}] 반려(보완요청): ${reason}`,
-    });
-
-    // 외주 금형처로 반려 알림 발송 (사용자 이름 제외, 회사명 단독)
-    await sendAppNotification({
-      menuName: "금형 육성 및 시사출",
-      menuPath: "/portal/vendor-portal/mold/trial",
-      senderCompany: "MPSI",
-      content: `[${currentProject.projectNo}] MPSI에서 5대 서류 [${doc?.label || docKey}]를 반려(보완요청)하였습니다: "${reason}"`,
-      projectId: currentProject.projectNo,
-      targetRole: "VENDOR_MOLD",
-      targetVendorName: currentProject.moldVendor
     });
   };
 
@@ -472,7 +436,7 @@ export default function MoldTrialPage() {
     }
   };
 
-  // 2-4, 2-13) 업무 이력 메모 수동 작성
+  // 2-4, 2-13) 업무 이력 메모 수동 작성 (addMemoLog 내부에서 알림 1회 발송)
   const handleAddMemo = async () => {
     if (!memoInput.trim()) return;
     const memoContent = memoInput.trim();
@@ -482,17 +446,6 @@ export default function MoldTrialPage() {
       company: "MPSI",
       tag: memoTag || "업무메모",
       content: memoContent,
-    });
-
-    // 외주 금형처로 메모 알림 발송 (사용자 이름 제외, 회사명 단독)
-    await sendAppNotification({
-      menuName: "금형 육성 및 시사출",
-      menuPath: "/portal/vendor-portal/mold/trial",
-      senderCompany: "MPSI",
-      content: `[${currentProject.projectNo}] MPSI에서 검토 메모를 등록하였습니다: "${memoContent.slice(0, 30)}..."`,
-      projectId: currentProject.projectNo,
-      targetRole: "VENDOR_MOLD",
-      targetVendorName: currentProject.moldVendor
     });
 
     setMemoInput("");

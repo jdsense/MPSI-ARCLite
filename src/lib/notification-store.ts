@@ -92,6 +92,10 @@ export function filterNotificationsForAccount(
   });
 }
 
+// 단시간(3초 이내) 동일 알림 중복 발송 방지 캐시
+const recentNotificationMap = new Map<string, number>();
+const DEDUP_WINDOW_MS = 3000;
+
 // 3. 어디서나 호출 가능한 전역 알림 발송 함수 (백엔드 PostgreSQL DB 연동)
 export async function sendAppNotification(data: {
   menuName: string;
@@ -120,6 +124,26 @@ export async function sendAppNotification(data: {
       projectNo: data.projectNo || data.projectId,
       senderCompany: cleanCompany || "MPSI",
     };
+
+    const dedupKey = [
+      payload.targetRole,
+      payload.targetVendorName || "",
+      payload.projectNo || "",
+      payload.menuPath,
+      payload.senderCompany,
+      payload.content,
+    ].join("|");
+    const nowMs = Date.now();
+    const prevSentAt = recentNotificationMap.get(dedupKey);
+    if (prevSentAt && nowMs - prevSentAt < DEDUP_WINDOW_MS) {
+      return null;
+    }
+    recentNotificationMap.set(dedupKey, nowMs);
+    if (recentNotificationMap.size > 100) {
+      for (const [k, ts] of recentNotificationMap.entries()) {
+        if (nowMs - ts >= DEDUP_WINDOW_MS) recentNotificationMap.delete(k);
+      }
+    }
 
     const res = await fetch("/api/v1/notifications", {
       method: "POST",

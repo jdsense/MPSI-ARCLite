@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { DateRangeFilter, isWithinDateRange, DatePresetType } from "@/components/common/date-range-filter";
 import { useProjectMaster } from "@/lib/project-store";
 import { sendAppNotification } from "@/lib/notification-store";
+import { useDbVendors } from "@/hooks/use-db-vendors";
 
 import { 
   useMassPpapStore, 
@@ -33,6 +34,7 @@ export default function MassProdPPAPPage() {
   } = useMassPpapStore();
 
   const { updateStep } = useProjectMaster();
+  const { moldVendors: dbMoldVendors, massVendors: dbMassVendors } = useDbVendors();
 
   // 검색 및 필터 상태
   const [filterProjectNo, setFilterProjectNo] = useState("");
@@ -528,10 +530,10 @@ export default function MassProdPPAPPage() {
               className="h-7 rounded-md border bg-transparent px-2 text-xs"
             >
               <option value="ALL">전체 양산처</option>
-              <option value="(주)뉴몰드">(주)뉴몰드</option>
-              <option value="세원사출(주)">세원사출(주)</option>
-              <option value="대동사출(주)">대동사출(주)</option>
-              <option value="MPSI 자체사출공장">MPSI 자체사출공장</option>
+              {dbMassVendors.map((v) => (
+                <option key={v.id} value={v.name}>{v.name}</option>
+              ))}
+              <option value="MPSI 자체사출라인">MPSI 자체사출라인</option>
             </select>
           </div>
           <div className="flex flex-col gap-1">
@@ -542,8 +544,9 @@ export default function MassProdPPAPPage() {
               className="h-7 rounded-md border bg-transparent px-2 text-xs"
             >
               <option value="ALL">전체 제작처</option>
-              <option value="우성정공(주)">우성정공(주)</option>
-              <option value="대한금형(주)">대한금형(주)</option>
+              {dbMoldVendors.map((v) => (
+                <option key={v.id} value={v.name}>{v.name}</option>
+              ))}
               <option value="MPSI 자체제작팀">MPSI 자체제작팀</option>
             </select>
           </div>

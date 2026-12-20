@@ -3,11 +3,13 @@
 import React from "react";
 import { useRouter } from "next/navigation";
 import { useAuthRole } from "@/lib/role-store";
+import { useDbVendors } from "@/hooks/use-db-vendors";
 import { Building2, Wrench, Factory, Shield, ChevronDown, CheckCircle2 } from "lucide-react";
 
 export function RoleSwitcher() {
   const router = useRouter();
   const { role, vendorName, nodeConfig, switchRole } = useAuthRole();
+  const { moldVendors, massVendors } = useDbVendors();
 
   // 1. 독립 외주 설치 인스턴스 (우성정공/뉴몰드)로 배포된 경우 -> 역할 전환 차단 및 전용 배지 노출
   if (nodeConfig.isStandalone) {
@@ -97,13 +99,16 @@ export function RoleSwitcher() {
         >
           <option value="ADMIN">🛡️ 시스템 관리자 (통합 제어 & 전 권한)</option>
           <option value="MPSI">🏢 MPSI 본사 (총괄 관제)</option>
-          <option value="VENDOR_MOLD:우성정공(주)">⚙️ 금형 협력사 (우성정공)</option>
-          <option value="VENDOR_MOLD:대한금형정공">⚙️ 금형 협력사 (대한금형)</option>
-          <option value="VENDOR_MASS:(주)뉴몰드">🏭 양산 협력사 (뉴몰드)</option>
-          <option value="VENDOR_MASS:(주)한국정밀사출">🏭 양산 협력사 (한국정밀사출)</option>
-          <option value="VENDOR_MASS:세원사출(주)">🏭 양산 협력사 (세원사출)</option>
-          <option value="VENDOR_MASS:제일프라테크">🏭 양산 협력사 (제일프라테크)</option>
-          <option value="VENDOR_MASS:한일엔프라">🏭 양산 협력사 (한일엔프라)</option>
+          {moldVendors.map((v) => (
+            <option key={`mold-${v.id}`} value={`VENDOR_MOLD:${v.name}`}>
+              ⚙️ 금형 협력사 ({v.name})
+            </option>
+          ))}
+          {massVendors.map((v) => (
+            <option key={`mass-${v.id}`} value={`VENDOR_MASS:${v.name}`}>
+              🏭 양산 협력사 ({v.name})
+            </option>
+          ))}
         </select>
         <ChevronDown className="h-3 w-3 text-zinc-400 absolute right-2 pointer-events-none" />
       </div>

@@ -16,8 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CurrencyInput } from "@/components/ui/currency-input";
 import { DateRangeFilter, isWithinDateRange, DatePresetType } from "@/components/common/date-range-filter";
-import { MOLD_VENDOR_LIST } from "@/lib/role-store";
-import { useProjectMaster } from "@/lib/project-store";
+import { useProjectMaster, cleanVendorName } from "@/lib/project-store";
 import { 
   useMoldQuotationStore, 
   MoldDevEstimateItem, 
@@ -164,32 +163,35 @@ export default function MoldDevQuotationPage() {
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   };
 
-  // DB 거래처 마스터에서 금형 협력사 목록 동적 로드
-  const [vendorList, setVendorList] = useState<{ id: string; name: string }[]>(MOLD_VENDOR_LIST);
+  // DB 거래처 마스터에서 금형 협력사 목록 동적 로드 (vendorType 기준)
+  const [vendorList, setVendorList] = useState<{ id: string; name: string }[]>([]);
   // 원청사 견적 목록 (원청사 견적가/파일/메모 연동용)
   const [primeQuotes, setPrimeQuotes] = useState<any[]>([]);
 
   useEffect(() => {
     async function loadInitialData() {
       try {
-        const res = await fetch("/api/v1/basic-info/vendors");
+        const res = await fetch(`/api/v1/basic-info/vendors?type=mold&t=${Date.now()}`, {
+          cache: "no-store",
+        });
         if (res.ok) {
           const json = await res.json();
-          if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-            // 공급업체 중 금형 제작이 가능한 업체 목록 추출
-            const molds = json.data
-              .filter((v: any) => v.category === "공급업체" || (v.bizItem && v.bizItem.includes("금형")))
-              .map((v: any) => ({
-                id: v.vendorCode || v.companyName,
-                name: v.companyName,
-              }));
-            if (molds.length > 0) {
-              setVendorList(molds);
-            }
+          if (json.success && Array.isArray(json.data)) {
+            const map = new Map<string, { id: string; name: string }>();
+            json.data.forEach((v: any) => {
+              const cleaned = cleanVendorName(v.companyName) || v.companyName;
+              if (cleaned && !map.has(cleaned)) {
+                map.set(cleaned, {
+                  id: String(v.vendorCode || v.id || cleaned),
+                  name: cleaned,
+                });
+              }
+            });
+            setVendorList(Array.from(map.values()));
           }
         }
       } catch (e) {
-        console.warn("DB vendor fetch error, fallback to default vendor list:", e);
+        console.warn("DB vendor fetch error:", e);
       }
 
       try {
@@ -802,11 +804,10 @@ export default function MoldDevQuotationPage() {
     alert("기술 근거 자료가 신규 버전으로 교체되었으며, 기존 파일의 메모 및 교체 사유가 관리 이력에 정상 등록되었습니다.");
   };
 
-  // 일반 MPSI 검토 메모 추가
+  // 일반 MPSI 검토 메모 추가 (addMemo 내부에서 지정 협력사로 알림 1회 발송)
   const handleAddMemo = async () => {
     if (!newMemoText.trim() || !selectedItem) return;
     const memoContent = newMemoText.trim();
-    addMemo(selectedItem.estimateNo, "MPSI", memoContent);
     setNewMemoText("");
 
     setSelectedItem((prev) => {
@@ -825,19 +826,7 @@ export default function MoldDevQuotationPage() {
       };
     });
 
-    // 지정 협력사에 알림 발송
-    const targetVendor = selectedItem.selectedVendorName || selectedItem.vendorName;
-    if (targetVendor) {
-      await sendAppNotification({
-        menuName: "금형 견적 관리",
-        menuPath: "/portal/vendor-portal/mold/quotation",
-        senderCompany: "MPSI",
-        content: `[${selectedItem.projectNo}] MPSI에서 검토 메모를 등록하였습니다: "${memoContent.slice(0, 30)}..."`,
-        projectId: selectedItem.projectNo,
-        targetRole: "VENDOR_MOLD",
-        targetVendorName: targetVendor
-      });
-    }
+    await addMemo(selectedItem.estimateNo, "MPSI", memoContent);
   };
 
   const handleReset = () => {
@@ -1015,9 +1004,10 @@ export default function MoldDevQuotationPage() {
               className="h-7 rounded-md border bg-transparent px-2 text-xs font-semibold"
             >
               <option value="ALL">전체 금형처</option>
-              {MOLD_VENDOR_LIST.map((v) => (
+              {vendorList.map((v) => (
                 <option key={v.id} value={v.name}>{v.name}</option>
               ))}
+              <option value="MPSI 자체제작팀">MPSI 자체제작팀</option>
               <option value="MPSI 자체개발팀">MPSI 자체개발팀</option>
             </select>
           </div>
@@ -2186,15 +2176,65 @@ export default function MoldDevQuotationPage() {
                                         )}
                                       </div>
 
-                                      {/* 3. 공급업체 작성 소견/메모 */}
-                                      {vq.vendorNotes && (
-                                        <div className="p-2.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-blue-950 dark:text-blue-200">
-                                          <span className="font-bold block text-[11px] text-blue-700 dark:text-blue-300 mb-0.5">
-                                            3. 공급업체({vq.vendorName}) 작성 소견 및 특약 메모:
-                                          </span>
-                                          <p className="text-xs">{vq.vendorNotes}</p>
-                                        </div>
-                                      )}
+                                      {/* 3. 공급업체 작성 소견/메모 (최신 수정 제출 메모 우선 표시 + 차수별 이력) */}
+                                      {(() => {
+                                        const normV = (s?: string) => (s || "").replace(/\([^)]*\)|주식회사|\s/g, "").trim().toLowerCase();
+                                        const vTarget = normV(vq.vendorName);
+                                        const vendorHist = (selectedItem.submissionHistory || []).filter((h) => {
+                                          const a = normV(h.author);
+                                          if (!a || !vTarget) return false;
+                                          return a === vTarget || a.includes(vTarget) || vTarget.includes(a);
+                                        });
+                                        const latestHist = vendorHist.length > 0 ? vendorHist[vendorHist.length - 1] : undefined;
+                                        const primaryMemo = (vq.latestMemo || "").trim() || (latestHist?.memo || "").trim() || (vq.vendorNotes || "").trim();
+                                        const extraNotes =
+                                          (vq.vendorNotes || "").trim() &&
+                                          (vq.vendorNotes || "").trim() !== primaryMemo &&
+                                          !vendorHist.some((h) => (h.memo || "").trim() === (vq.vendorNotes || "").trim())
+                                            ? (vq.vendorNotes || "").trim()
+                                            : "";
+
+                                        if (!primaryMemo && !extraNotes) return null;
+
+                                        return (
+                                          <div className="p-2.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-blue-950 dark:text-blue-200 space-y-1.5">
+                                            <div className="flex items-center justify-between gap-2">
+                                              <span className="font-bold block text-[11px] text-blue-700 dark:text-blue-300">
+                                                3. 공급업체({vq.vendorName}) 작성 소견 및 특약 메모:
+                                              </span>
+                                              {latestHist && (
+                                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-200 font-semibold">
+                                                  최신 [{latestHist.revisionNo}차 {latestHist.submissionType}] · {latestHist.submittedAt}
+                                                </span>
+                                              )}
+                                            </div>
+                                            {primaryMemo && (
+                                              <p className="text-xs whitespace-pre-wrap font-medium">{primaryMemo}</p>
+                                            )}
+                                            {extraNotes && (
+                                              <div className="pt-1 border-t border-blue-200/70 dark:border-blue-800/70 text-[11px]">
+                                                <span className="font-bold text-blue-700 dark:text-blue-300 mr-1">[특기사항]</span>
+                                                <span className="whitespace-pre-wrap">{extraNotes}</span>
+                                              </div>
+                                            )}
+                                            {vendorHist.length > 1 && (
+                                              <div className="pt-1.5 border-t border-blue-200/70 dark:border-blue-800/70 space-y-1">
+                                                <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 block">
+                                                  이전 제출 메모 이력 ({vendorHist.length - 1}건)
+                                                </span>
+                                                {[...vendorHist].slice(0, -1).reverse().map((h) => (
+                                                  <div key={h.id} className="text-[11px] bg-white/70 dark:bg-zinc-900/50 rounded px-2 py-1 border border-blue-100 dark:border-blue-900/50">
+                                                    <span className="text-[10px] font-bold text-zinc-500 mr-1.5">
+                                                      [{h.revisionNo}차 {h.submissionType} · {h.submittedAt}]
+                                                    </span>
+                                                    <span className="text-zinc-700 dark:text-zinc-300 whitespace-pre-wrap">{h.memo}</span>
+                                                  </div>
+                                                ))}
+                                              </div>
+                                            )}
+                                          </div>
+                                        );
+                                      })()}
 
                                       {/* 4. [요청 4-2] 공급업체 메모에 대한 MPSI 답변 작성 및 이력 */}
                                       <div className="p-2.5 rounded-lg bg-white dark:bg-zinc-900 border space-y-2">

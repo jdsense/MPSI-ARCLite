@@ -22,6 +22,7 @@ import {
   ProjectItem 
 } from "@/lib/project-store";
 import { sendAppNotification } from "@/lib/notification-store";
+import { useDbVendors } from "@/hooks/use-db-vendors";
 
 import { 
   useMassValidationStore, 
@@ -37,6 +38,7 @@ import { autoEnrollMassPpapFromValidation } from "@/lib/mass-ppap-store";
 export default function MassValidationPage() {
   const router = useRouter();
   const { projects: masterProjects, updateStep } = useProjectMaster();
+  const { moldVendors: dbMoldVendors, massVendors: dbMassVendors } = useDbVendors();
   const { 
     validations: projects, 
     updateValidationProject,
@@ -596,11 +598,10 @@ export default function MassValidationPage() {
               className="h-7 rounded-md border bg-transparent px-2 text-xs font-semibold"
             >
               <option value="ALL">전체 양산처</option>
-              <option value="(주)뉴몰드">(주)뉴몰드</option>
-              <option value="세원사출(주)">세원사출(주)</option>
-              <option value="대동사출(주)">대동사출(주)</option>
-              <option value="(주)우진사출">(주)우진사출</option>
-              <option value="MPSI 자체사출공장">MPSI 자체사출공장</option>
+              {dbMassVendors.map((v) => (
+                <option key={v.id} value={v.name}>{v.name}</option>
+              ))}
+              <option value="MPSI 자체사출라인">MPSI 자체사출라인</option>
             </select>
           </div>
           <div className="flex items-center gap-1.5">
@@ -611,8 +612,9 @@ export default function MassValidationPage() {
               className="h-7 rounded-md border bg-transparent px-2 text-xs font-semibold"
             >
               <option value="ALL">전체 제작처</option>
-              <option value="우성정공(주)">우성정공(주)</option>
-              <option value="대한금형(주)">대한금형(주)</option>
+              {dbMoldVendors.map((v) => (
+                <option key={v.id} value={v.name}>{v.name}</option>
+              ))}
               <option value="MPSI 자체제작팀">MPSI 자체제작팀</option>
             </select>
           </div>

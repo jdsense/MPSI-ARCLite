@@ -2,6 +2,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
+function formatLocalDate(val: any): string {
+  if (!val) return '';
+  if (typeof val === 'string') return val.slice(0, 10);
+  const d = val instanceof Date ? val : new Date(val);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 const initialCustomersSeed = [
   { custCode: "CUST-015", custName: "퍼스트클래스", bizRegNo: "110-81-2468", ceoName: "송혜교", country: "KR", zipCode: "04323", address1: "서울특별시 용산구", address2: "용산타워 20층", phone: "02-888-6666", fax: "02-888-6667", useYn: "Y", managerName: "박보검", managerEmail: "bg.park@firstclass.co.kr", managerPhone: "010-6666-8888", regDate: "2026-03-01" },
   { custCode: "CUST-014", custName: "(주)넥스트레벨", bizRegNo: "220-81-1357", ceoName: "현빈", country: "KR", zipCode: "06000", address1: "서울특별시 강남구", address2: "넥스트타워", phone: "02-777-5555", fax: "02-777-5556", useYn: "Y", managerName: "손예진", managerEmail: "yj.son@nextlevel.co.kr", managerPhone: "010-5555-7777", regDate: "2026-02-28" },
@@ -39,9 +53,7 @@ function mapRowToCustomer(row: any, index: number) {
     managerName: row.PersonInChargeName || '',
     managerEmail: row.PersonInChargeEmail || '',
     managerPhone: row.PersonInChargeDialNumber || '',
-    regDate: row.CreationDateTime
-      ? new Date(row.CreationDateTime).toISOString().split('T')[0]
-      : '',
+    regDate: formatLocalDate(row.CreationDateTime),
   };
 }
 
@@ -87,7 +99,7 @@ export async function GET(request: NextRequest) {
             item.managerName,
             item.managerEmail,
             item.managerPhone,
-            new Date(item.regDate),
+            `${item.regDate} 09:00:00`,
           ]
         );
       }
@@ -137,6 +149,18 @@ export async function GET(request: NextRequest) {
       params.push(useYn === 'Y');
     }
 
+    const managerName = searchParams.get('managerName');
+    if (managerName) {
+      sql += ` AND "PersonInChargeName" ILIKE $${paramIdx++}`;
+      params.push(`%${managerName}%`);
+    }
+
+    const managerEmail = searchParams.get('managerEmail');
+    if (managerEmail) {
+      sql += ` AND "PersonInChargeEmail" ILIKE $${paramIdx++}`;
+      params.push(`%${managerEmail}%`);
+    }
+
     const dateFrom = searchParams.get('dateFrom');
     if (dateFrom) {
       sql += ` AND "CreationDateTime" >= $${paramIdx++}`;
@@ -154,9 +178,25 @@ export async function GET(request: NextRequest) {
     const result = await query(sql, params);
     const customers = result.rows.map((row, idx) => mapRowToCustomer(row, idx));
 
+    // 필터/삭제 여부와 무관하게 중복 없는 다음 고객사식별자(CUST-NNN) 계산
+    const allCodesRes = await query(
+      'SELECT "CustomerID" FROM "CustomerPartyMaster" WHERE "EnterpriseID" = $1',
+      [enterpriseId]
+    );
+    let maxNum = 0;
+    for (const r of allCodesRes.rows) {
+      const m = String(r.CustomerID || '').match(/^CUST-(\d+)$/i);
+      if (m) {
+        const n = Number(m[1]);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+    const nextCustCode = `CUST-${String(maxNum + 1).padStart(3, '0')}`;
+
     return NextResponse.json({
       success: true,
       totalCount: customers.length,
+      nextCustCode,
       data: customers,
     });
   } catch (error: any) {
@@ -174,6 +214,21 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const enterpriseId = process.env.NEXT_PUBLIC_NODE_ID || 'MPSI_HQ';
 
+    const custCode = String(body.custCode || '').trim();
+    const custName = String(body.custName || '').trim();
+    if (!custCode) {
+      return NextResponse.json(
+        { success: false, error: '고객사식별자(코드)는 필수 입력 항목입니다.' },
+        { status: 400 }
+      );
+    }
+    if (!custName) {
+      return NextResponse.json(
+        { success: false, error: '고객사명은 필수 입력 항목입니다.' },
+        { status: 400 }
+      );
+    }
+
     const insertSql = `
       INSERT INTO "CustomerPartyMaster" (
         "EnterpriseID", "SiteID", "PlantID", "CustomerID", "CustomerName",
@@ -181,7 +236,7 @@ export async function POST(request: NextRequest) {
         "PostalCode", "BaseAddress", "DetailAddress", "DialNumber",
         "FaxNumber", "UseIndicator", "PersonInChargeName", "PersonInChargeEmail",
         "PersonInChargeDialNumber", "CreationDateTime"
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NOW())
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NOW() AT TIME ZONE 'Asia/Seoul')
       RETURNING *
     `;
 
@@ -189,20 +244,20 @@ export async function POST(request: NextRequest) {
       enterpriseId,
       body.siteId || 'SITE_01',
       body.plantId || 'PLANT_01',
-      body.custCode,
-      body.custName,
+      custCode,
+      custName,
       body.bizRegNo || '',
       body.ceoName || '',
-      body.country || 'KR',
-      body.zipCode || '',
+      String(body.country || '').trim() || 'KR',
+      String(body.zipCode || '').trim().slice(0, 10),
       body.address1 || '',
       body.address2 || '',
-      body.phone || '',
-      body.fax || '',
+      String(body.phone || '').trim().slice(0, 30),
+      String(body.fax || '').trim().slice(0, 30),
       body.useYn !== 'N',
       body.managerName || '',
       body.managerEmail || '',
-      body.managerPhone || '',
+      String(body.managerPhone || '').trim().slice(0, 30),
     ];
 
     const result = await query(insertSql, params);
@@ -215,6 +270,12 @@ export async function POST(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('POST /api/v1/basic-info/customers error:', error);
+    if (error?.code === '23505') {
+      return NextResponse.json(
+        { success: false, error: '이미 등록된 고객사식별자(코드)입니다. 다른 식별자를 입력해주세요.' },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(
       { success: false, error: error.message },
       { status: 500 }
@@ -246,23 +307,23 @@ export async function PUT(request: NextRequest) {
             "PersonInChargeName" = $12,
             "PersonInChargeEmail" = $13,
             "PersonInChargeDialNumber" = $14,
-            "ModificationDateTime" = NOW()
+            "ModificationDateTime" = NOW() AT TIME ZONE 'Asia/Seoul'
           WHERE "CustomerPartyMasterSequenceNo" = $15`,
           [
-            cust.custCode,
-            cust.custName,
-            cust.bizRegNo,
-            cust.ceoName,
-            cust.country,
-            cust.zipCode,
-            cust.address1,
-            cust.address2,
-            cust.phone,
-            cust.fax,
+            String(cust.custCode || '').trim(),
+            String(cust.custName || '').trim(),
+            cust.bizRegNo || '',
+            cust.ceoName || '',
+            String(cust.country || '').trim() || 'KR',
+            String(cust.zipCode || '').trim().slice(0, 10),
+            cust.address1 || '',
+            cust.address2 || '',
+            String(cust.phone || '').trim().slice(0, 30),
+            String(cust.fax || '').trim().slice(0, 30),
             cust.useYn === 'Y',
-            cust.managerName,
-            cust.managerEmail,
-            cust.managerPhone,
+            cust.managerName || '',
+            cust.managerEmail || '',
+            String(cust.managerPhone || '').trim().slice(0, 30),
             cust.id,
           ]
         );
@@ -299,7 +360,7 @@ export async function DELETE(request: NextRequest) {
 
     // 물리 삭제 대신 UseIndicator 플래그를 FALSE로 업데이트
     await query(
-      'UPDATE "CustomerPartyMaster" SET "UseIndicator" = FALSE, "ModificationDateTime" = NOW() WHERE "CustomerPartyMasterSequenceNo" = ANY($1::bigint[])',
+      'UPDATE "CustomerPartyMaster" SET "UseIndicator" = FALSE, "ModificationDateTime" = NOW() AT TIME ZONE \'Asia/Seoul\' WHERE "CustomerPartyMasterSequenceNo" = ANY($1::bigint[])',
       [ids]
     );
 

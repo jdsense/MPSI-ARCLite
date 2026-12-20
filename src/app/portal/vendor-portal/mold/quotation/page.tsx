@@ -144,6 +144,12 @@ export default function VendorMoldQuotationPage() {
     const sCost = myQuote?.specialSpecWon || 0;
     const totalCost = myQuote?.totalAmountWon || (mCost + pCost + oCost + sCost);
 
+    // 과거 1차 제출 메모가 vendorNotes에 복사 저장되어 있던 레거시 데이터는 선택 특기사항 프리필에서 제외
+    const myHistory = (item.submissionHistory || []).filter((h) => isMatchingVendor(h.author, currentVendor));
+    const isLegacyCopiedMemo =
+      Boolean(myQuote?.vendorNotes) &&
+      myHistory.some((h) => (h.memo || "").trim() === (myQuote?.vendorNotes || "").trim());
+
     setSubmitForm({
       materialCostWon: mCost,
       processingCostWon: pCost,
@@ -162,7 +168,7 @@ export default function VendorMoldQuotationPage() {
       targetT1Date: item.targetT1Date || "",
       availableMfgDays: myQuote?.availableMfgDays || item.targetMfgDays || 0,
       submissionType: isAlreadySubmitted ? "수정 제출" : "최초 제출",
-      vendorNotes: myQuote?.vendorNotes || "",
+      vendorNotes: isLegacyCopiedMemo ? "" : (myQuote?.vendorNotes || ""),
       vendorMemo: "",
     });
     setIsSubmitModalOpen(true);
@@ -314,18 +320,8 @@ export default function VendorMoldQuotationPage() {
   const handleAddComment = async () => {
     if (!newComment.trim() || !selectedItem) return;
     const commentText = newComment.trim();
-    addMemo(selectedItem.estimateNo, currentVendor, commentText);
-
-    // MPSI로 메모 등록 알림 발송
-    await sendAppNotification({
-      menuName: "금형 개발 견적",
-      menuPath: "/portal/mold-dev/quotation",
-      senderCompany: currentVendor,
-      content: `[${selectedItem.projectNo}] ${currentVendor}에서 견적 상세 메모를 등록하였습니다: "${commentText.slice(0, 30)}..."`,
-      projectId: selectedItem.projectNo,
-      targetRole: "MPSI"
-    });
-
+    // addMemo 내부에서 MPSI 대상 전역 알림을 1회 발송함 (중복 발송 제거)
+    await addMemo(selectedItem.estimateNo, currentVendor, commentText);
     setNewComment("");
   };
 

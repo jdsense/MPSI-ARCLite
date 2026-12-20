@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { 
   Search, RefreshCw, Save, Trash2, Plus, 
-  ChevronDown, Calendar as CalendarIcon, Loader2 
+  Loader2 
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +31,39 @@ interface Customer {
   isNew?: boolean;        // 신규 추가 플래그
 }
 
+const COUNTRY_OPTIONS: { code: string; label: string }[] = [
+  { code: "KR", label: "KR (대한민국)" },
+  { code: "US", label: "US (미국)" },
+  { code: "JP", label: "JP (일본)" },
+  { code: "CN", label: "CN (중국)" },
+  { code: "DE", label: "DE (독일)" },
+  { code: "VN", label: "VN (베트남)" },
+  { code: "MX", label: "MX (멕시코)" },
+  { code: "IN", label: "IN (인도)" },
+  { code: "GB", label: "GB (영국)" },
+  { code: "FR", label: "FR (프랑스)" },
+  { code: "CA", label: "CA (캐나다)" },
+  { code: "TH", label: "TH (태국)" },
+  { code: "ID", label: "ID (인도네시아)" },
+  { code: "TW", label: "TW (대만)" },
+  { code: "AU", label: "AU (호주)" },
+  { code: "SG", label: "SG (싱가포르)" },
+  { code: "MY", label: "MY (말레이시아)" },
+  { code: "PL", label: "PL (폴란드)" },
+  { code: "CZ", label: "CZ (체코)" },
+  { code: "HU", label: "HU (헝가리)" },
+  { code: "SK", label: "SK (슬로바키아)" },
+  { code: "BR", label: "BR (브라질)" },
+];
+
+function getLocalTodayString(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 export default function CustomerPage() {
   // 상단 검색 8개 필터 상태
   const [filterCustCode, setFilterCustCode] = useState("");
@@ -48,6 +81,7 @@ export default function CustomerPage() {
 
   // 테이블 데이터 및 선택 상태
   const [data, setData] = useState<Customer[]>([]);
+  const [nextCustCode, setNextCustCode] = useState<string>("CUST-001");
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -64,13 +98,18 @@ export default function CustomerPage() {
       if (filterCeoName) params.set("ceoName", filterCeoName);
       if (filterCountry !== "ALL") params.set("country", filterCountry);
       if (filterUseYn !== "ALL") params.set("useYn", filterUseYn);
+      if (filterManagerName) params.set("managerName", filterManagerName);
+      if (filterManagerEmail) params.set("managerEmail", filterManagerEmail);
       if (filterDateFrom) params.set("dateFrom", filterDateFrom);
       if (filterDateTo) params.set("dateTo", filterDateTo);
 
-      const res = await fetch(`/api/v1/basic-info/customers?${params.toString()}`);
+      const res = await fetch(`/api/v1/basic-info/customers?${params.toString()}`, {
+        cache: "no-store",
+      });
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
         setData(json.data);
+        if (json.nextCustCode) setNextCustCode(json.nextCustCode);
       }
     } catch (err) {
       console.error("고객사 목록 조회 실패:", err);
@@ -84,6 +123,8 @@ export default function CustomerPage() {
     filterCeoName,
     filterCountry,
     filterUseYn,
+    filterManagerName,
+    filterManagerEmail,
     filterDateFrom,
     filterDateTo,
   ]);
@@ -95,11 +136,21 @@ export default function CustomerPage() {
 
   // 검색 처리
   const handleSearch = () => {
+    if (data.some((item) => item.isNew)) {
+      if (!confirm("저장되지 않은 신규 등록 행이 있습니다. 검색하면 입력 중인 내용이 사라집니다. 계속하시겠습니까?")) {
+        return;
+      }
+    }
     fetchCustomers();
   };
 
   // 초기화 처리
   const handleReset = () => {
+    if (data.some((item) => item.isNew)) {
+      if (!confirm("저장되지 않은 신규 등록 행이 있습니다. 초기화하면 입력 중인 내용이 사라집니다. 계속하시겠습니까?")) {
+        return;
+      }
+    }
     setFilterCustCode("");
     setFilterCustName("");
     setFilterBizRegNo("");
@@ -113,22 +164,40 @@ export default function CustomerPage() {
     setFilterDateTo("");
     setSelectedDatePreset("all");
     setTimeout(() => {
-      fetch("/api/v1/basic-info/customers")
+      fetch("/api/v1/basic-info/customers", { cache: "no-store" })
         .then((res) => res.json())
         .then((json) => {
-          if (json.success) setData(json.data);
+          if (json.success) {
+            setData(json.data);
+            if (json.nextCustCode) setNextCustCode(json.nextCustCode);
+          }
         });
     }, 0);
   };
 
   // 행 추가
   const handleAddRow = () => {
-    const newId = Date.now();
-    const today = new Date().toISOString().split("T")[0];
+    const newId = Date.now() + Math.floor(Math.random() * 1000);
+    const today = getLocalTodayString();
+
+    // 서버 기준 최대 코드와 현재 화면에 입력 중인 코드 중 가장 큰 번호 + 1 계산
+    let maxNum = 0;
+    const serverMatch = nextCustCode.match(/^CUST-(\d+)$/i);
+    if (serverMatch) {
+      maxNum = Math.max(maxNum, Number(serverMatch[1]) - 1);
+    }
+    for (const row of data) {
+      const m = String(row.custCode || "").match(/^CUST-(\d+)$/i);
+      if (m) {
+        maxNum = Math.max(maxNum, Number(m[1]));
+      }
+    }
+    const generatedCode = `CUST-${String(maxNum + 1).padStart(3, "0")}`;
+
     const newRow: Customer = {
       id: newId,
       idx: data.length + 1,
-      custCode: `CUST-${String(data.length + 1).padStart(3, "0")}`,
+      custCode: generatedCode,
       custName: "",
       bizRegNo: "",
       ceoName: "",
@@ -210,35 +279,62 @@ export default function CustomerPage() {
 
   // 저장 처리 (DB 반영)
   const handleSave = async () => {
+    const newItems = data.filter((item) => item.isNew);
+    const existingItems = data.filter((item) => !item.isNew);
+
+    for (const item of newItems) {
+      if (!item.custCode?.trim()) {
+        alert("고객사식별자(코드)는 필수 입력 항목입니다.");
+        return;
+      }
+      if (!item.custName?.trim()) {
+        alert("고객사명은 필수 입력 항목입니다.");
+        return;
+      }
+    }
+
     setIsSaving(true);
     try {
-      const newItems = data.filter((item) => item.isNew);
-      const existingItems = data.filter((item) => !item.isNew);
+      const savedMap = new Map<number, Customer>();
 
       // 신규 등록
       for (const item of newItems) {
-        if (!item.custName) {
-          alert("고객사명은 필수 입력 항목입니다.");
-          setIsSaving(false);
-          return;
-        }
-        await fetch("/api/v1/basic-info/customers", {
+        const res = await fetch("/api/v1/basic-info/customers", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(item),
         });
+        const json = await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+        if (!res.ok || !json.success) {
+          // 이미 성공한 신규 행만 반영하고 실패한 행은 화면에 유지
+          if (savedMap.size > 0) {
+            setData((prev) =>
+              prev.map((row) => (savedMap.has(row.id) ? { ...savedMap.get(row.id)!, isNew: false } : row))
+            );
+          }
+          alert(`[${item.custName || item.custCode}] 등록 실패: ${json.error || "서버 오류가 발생했습니다."}`);
+          return;
+        }
+        if (json.data) {
+          savedMap.set(item.id, json.data);
+        }
       }
 
       // 기존 항목 수정
       if (existingItems.length > 0) {
-        await fetch("/api/v1/basic-info/customers", {
+        const res = await fetch("/api/v1/basic-info/customers", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(existingItems),
         });
+        const json = await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+        if (!res.ok || !json.success) {
+          alert(`수정 실패: ${json.error || "서버 오류가 발생했습니다."}`);
+          return;
+        }
       }
 
-      alert("고객정보가 성공적으로 PostgreSQL DB에 저장되었습니다.");
+      alert("고객정보가 성공적으로 저장되었습니다.");
       await fetchCustomers();
     } catch (err: any) {
       console.error("저장 오류:", err);
@@ -314,10 +410,22 @@ export default function CustomerPage() {
               className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs shadow-xs focus-visible:outline-hidden"
             >
               <option value="ALL">전체</option>
-              <option value="KR">KR (대한민국)</option>
-              <option value="US">US (미국)</option>
-              <option value="JP">JP (일본)</option>
-              <option value="CN">CN (중국)</option>
+              {COUNTRY_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
+              {Array.from(
+                new Set(
+                  data
+                    .map((r) => r.country)
+                    .filter((c) => c && !COUNTRY_OPTIONS.some((opt) => opt.code === c))
+                )
+              ).map((customCountry) => (
+                <option key={customCountry} value={customCountry}>
+                  {customCountry}
+                </option>
+              ))}
             </select>
           </div>
           <div className="flex items-center gap-1.5">
@@ -430,47 +538,6 @@ export default function CustomerPage() {
                 <th className="p-1.5 border-r border-slate-600 min-w-[120px]">담당자전화번호</th>
                 <th className="p-1.5 min-w-[95px] text-center">등록일자</th>
               </tr>
-              {/* 컬럼별 개별 필터 라인 */}
-              <tr className="bg-[#3a475d] border-t border-slate-600">
-                <th className="p-1 border-r border-slate-600"></th>
-                <th className="p-1 border-r border-slate-600"></th>
-                {[...Array(4)].map((_, i) => (
-                  <th key={i} className="p-1 border-r border-slate-600">
-                    <div className="flex items-center bg-white text-zinc-800 px-1 rounded-xs h-5">
-                      <span className="text-xs text-zinc-400 cursor-pointer">×</span>
-                    </div>
-                  </th>
-                ))}
-                {/* 국가식별자 필터 (드롭다운 형태) */}
-                <th className="p-1 border-r border-slate-600">
-                  <div className="flex items-center justify-between bg-white text-zinc-800 px-1 rounded-xs h-5">
-                    <span className="text-xs text-zinc-400 cursor-pointer">×</span>
-                    <ChevronDown className="h-3 w-3 text-zinc-500" />
-                  </div>
-                </th>
-                {[...Array(5)].map((_, i) => (
-                  <th key={i} className="p-1 border-r border-slate-600">
-                    <div className="flex items-center bg-white text-zinc-800 px-1 rounded-xs h-5">
-                      <span className="text-xs text-zinc-400 cursor-pointer">×</span>
-                    </div>
-                  </th>
-                ))}
-                {/* 사용여부 필터 (드롭다운 형태) */}
-                <th className="p-1 border-r border-slate-600">
-                  <div className="flex items-center justify-between bg-white text-zinc-800 px-1 rounded-xs h-5">
-                    <span className="text-xs text-zinc-400 cursor-pointer">×</span>
-                    <ChevronDown className="h-3 w-3 text-zinc-500" />
-                  </div>
-                </th>
-                {[...Array(2)].map((_, i) => (
-                  <th key={i} className="p-1 border-r border-slate-600">
-                    <div className="flex items-center bg-white text-zinc-800 px-1 rounded-xs h-5">
-                      <span className="text-xs text-zinc-400 cursor-pointer">×</span>
-                    </div>
-                  </th>
-                ))}
-                <th className="p-1"></th>
-              </tr>
             </thead>
 
             {/* 테이블 본문 */}
@@ -532,18 +599,16 @@ export default function CustomerPage() {
                         className="w-full bg-transparent border-none px-1 py-0.5 focus:bg-white focus:ring-1 focus:ring-sky-500 rounded-xs"
                       />
                     </td>
-                    {/* 국가식별자 */}
+                    {/* 국가식별자 (주요 국가 선택 및 자유 입력 가능) */}
                     <td className="p-1 border-r">
-                      <select 
-                        value={row.country} 
+                      <input
+                        type="text"
+                        list="customer-country-options"
+                        value={row.country}
                         onChange={(e) => handleCellChange(row.id, "country", e.target.value)}
-                        className="w-full bg-transparent border-none px-1 py-0.5 focus:bg-white rounded-xs"
-                      >
-                        <option value="KR">KR</option>
-                        <option value="US">US</option>
-                        <option value="JP">JP</option>
-                        <option value="CN">CN</option>
-                      </select>
+                        placeholder="KR"
+                        className="w-full bg-transparent border-none px-1 py-0.5 focus:bg-white focus:ring-1 focus:ring-sky-500 rounded-xs"
+                      />
                     </td>
                     {/* 우편번호 */}
                     <td className="p-1 border-r font-mono">
@@ -637,6 +702,13 @@ export default function CustomerPage() {
               })}
             </tbody>
           </table>
+          <datalist id="customer-country-options">
+            {COUNTRY_OPTIONS.map((opt) => (
+              <option key={opt.code} value={opt.code}>
+                {opt.label}
+              </option>
+            ))}
+          </datalist>
         </div>
       </div>
     </div>

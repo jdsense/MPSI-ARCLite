@@ -50,3 +50,10 @@ next-env.d.ts
 
 # ARC-WIZARD edit history (local backups)
 .arc-wizard/
+
+# local scratch scripts, db dumps, and runtime uploads
+scratch_*.js
+/scratch/
+mpsi_data.sql
+mpsi_dump.sql
+public/uploads/

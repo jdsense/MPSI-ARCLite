@@ -19,19 +19,14 @@ export interface VendorItem {
 
 export const MOLD_VENDOR_LIST: VendorItem[] = [
   { id: "MPSI_SELF_MOLD", name: "MPSI 자체제작팀", isSelf: true, type: "IN_HOUSE", manager: "김자체 부장", tel: "02-555-0101" },
-  { id: "WOOSUNG", name: "우성정공(주)", isSelf: false, type: "OUTSOURCING", bizNo: "123-81-45678", manager: "배희섭 수석", tel: "031-492-1234" },
-  { id: "DAEHAN", name: "대한금형정공", isSelf: false, type: "OUTSOURCING", bizNo: "214-85-98765", manager: "정진우 이사", tel: "032-811-5678" },
-  { id: "SAMWOO", name: "(주)삼우정밀", isSelf: false, type: "OUTSOURCING", bizNo: "135-86-34567", manager: "박성호 차장", tel: "031-987-6543" },
-  { id: "SHINYOUNG", name: "신영테크", isSelf: false, type: "OUTSOURCING", bizNo: "119-82-78901", manager: "이동혁 대표", tel: "031-356-7890" },
+  { id: "WOOSUNG", name: "우성정공(주)", isSelf: false, type: "OUTSOURCING", bizNo: "131-86-12345", manager: "배희섭 이사", tel: "032-815-5678" },
+  { id: "DAEHAN", name: "대한금형(주)", isSelf: false, type: "OUTSOURCING", bizNo: "128-81-99887", manager: "이정우 팀장", tel: "031-352-8800" },
 ];
 
 export const MASS_VENDOR_LIST: VendorItem[] = [
   { id: "MPSI_SELF_MASS", name: "MPSI 자체사출라인", isSelf: true, type: "IN_HOUSE", manager: "이생산 차장", tel: "02-555-0102" },
-  { id: "NEWMOLD", name: "(주)뉴몰드", isSelf: false, type: "OUTSOURCING", bizNo: "130-86-54321", manager: "최진호 팀장", tel: "031-498-8888" },
+  { id: "NEWMOLD", name: "(주)뉴몰드", isSelf: false, type: "OUTSOURCING", bizNo: "134-81-67890", manager: "김영수 부장", tel: "031-352-8801" },
   { id: "KOREAPLAS", name: "(주)한국정밀사출", isSelf: false, type: "OUTSOURCING", bizNo: "135-86-44332", manager: "강성호 부장", tel: "032-621-3300" },
-  { id: "SEWON", name: "세원사출(주)", isSelf: false, type: "OUTSOURCING", bizNo: "220-81-67890", manager: "강동원 부장", tel: "032-567-1122" },
-  { id: "JEIL", name: "제일프라테크", isSelf: false, type: "OUTSOURCING", bizNo: "128-85-11223", manager: "윤태호 이사", tel: "031-678-9900" },
-  { id: "HANIL", name: "한일엔프라", isSelf: false, type: "OUTSOURCING", bizNo: "110-82-44556", manager: "송재민 과장", tel: "041-555-7788" },
 ];
 
 export interface RoleSession {

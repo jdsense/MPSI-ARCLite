@@ -53,8 +53,7 @@
         { "title": "프로젝트 관리", "route": "/portal/project", "depth": 1 },
         { "title": "금형-견적관리", "route": "/portal/quotation", "depth": 1 },
         { "title": "금형-개발 관리", "route": "/portal/mold-dev/quotation", "depth": 1, "subRoutes": ["/portal/mold-dev/quotation", "/portal/mold-dev/design", "/portal/mold-dev/manufacture", "/portal/mold-dev/trial"] },
-        { "title": "금형-양산 관리", "route": "/portal/mass-prod/quotation", "depth": 1, "subRoutes": ["/portal/mass-prod/quotation", "/portal/mass-prod/validation", "/portal/mass-prod/ppap"] },
-        { "title": "배송현황", "route": "/portal/delivery-status", "depth": 1 }
+        { "title": "금형-양산 관리", "route": "/portal/mass-prod/quotation", "depth": 1, "subRoutes": ["/portal/mass-prod/quotation", "/portal/mass-prod/validation", "/portal/mass-prod/ppap"] }
       ]
     },
     "VENDOR_MOLD": {
