@@ -180,7 +180,7 @@ export function useNotificationStore(role?: RoleType, vendorName?: string) {
 
     try {
       const url = `/api/v1/notifications?role=${encodeURIComponent(targetRole)}&vendorName=${encodeURIComponent(targetVendor)}`;
-      const res = await fetch(url);
+      const res = await fetch(url, { cache: "no-store" });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.data)) {
@@ -215,11 +215,29 @@ export function useNotificationStore(role?: RoleType, vendorName?: string) {
       refreshFromDb();
     };
 
+    const handleVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        refreshFromDb();
+      }
+    };
+
+    // 타 사용자/협력사 발송 알림을 새로고침 없이 실시간 수신 (8초 주기, 비활성 탭 제외)
+    const pollTimer = window.setInterval(() => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        refreshFromDb();
+      }
+    }, 8000);
+
     window.addEventListener(SYNC_EVENT, handleSync);
     window.addEventListener("storage", handleSync);
+    window.addEventListener("focus", handleSync);
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
+      window.clearInterval(pollTimer);
       window.removeEventListener(SYNC_EVENT, handleSync);
       window.removeEventListener("storage", handleSync);
+      window.removeEventListener("focus", handleSync);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [refreshFromDb]);
 
