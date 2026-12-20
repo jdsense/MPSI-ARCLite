@@ -28,6 +28,8 @@ import {
   Table2,
   GitBranch,
   Eye,
+  Monitor,
+  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -49,6 +51,8 @@ const ACCENT_STYLES: Record<
     border: string;
     text: string;
     pillActive: string;
+    spotlightBox: string;
+    spotlightSubCard: string;
   }
 > = {
   sky: {
@@ -60,7 +64,11 @@ const ACCENT_STYLES: Record<
     softBg: "bg-sky-50/70 dark:bg-sky-950/20",
     border: "border-sky-200 dark:border-sky-900",
     text: "text-sky-700 dark:text-sky-300",
-    pillActive: "bg-sky-600 text-white border-sky-600",
+    pillActive: "bg-sky-600 text-white border-sky-600 shadow-sm shadow-sky-600/20",
+    spotlightBox:
+      "bg-gradient-to-br from-sky-50 via-white to-sky-50/60 dark:from-sky-950/50 dark:via-zinc-900 dark:to-sky-950/20 border-t-2 border-t-sky-300 dark:border-t-sky-800 border-l-[6px] border-l-sky-600",
+    spotlightSubCard:
+      "bg-white/95 dark:bg-zinc-900/90 border border-sky-200/90 dark:border-sky-800/70",
   },
   purple: {
     tabActive: "bg-purple-600 text-white border-purple-600 shadow-md shadow-purple-600/20",
@@ -71,7 +79,11 @@ const ACCENT_STYLES: Record<
     softBg: "bg-purple-50/70 dark:bg-purple-950/20",
     border: "border-purple-200 dark:border-purple-900",
     text: "text-purple-700 dark:text-purple-300",
-    pillActive: "bg-purple-600 text-white border-purple-600",
+    pillActive: "bg-purple-600 text-white border-purple-600 shadow-sm shadow-purple-600/20",
+    spotlightBox:
+      "bg-gradient-to-br from-purple-50 via-white to-purple-50/60 dark:from-purple-950/50 dark:via-zinc-900 dark:to-purple-950/20 border-t-2 border-t-purple-300 dark:border-t-purple-800 border-l-[6px] border-l-purple-600",
+    spotlightSubCard:
+      "bg-white/95 dark:bg-zinc-900/90 border border-purple-200/90 dark:border-purple-800/70",
   },
   emerald: {
     tabActive: "bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-600/20",
@@ -82,7 +94,11 @@ const ACCENT_STYLES: Record<
     softBg: "bg-emerald-50/70 dark:bg-emerald-950/20",
     border: "border-emerald-200 dark:border-emerald-900",
     text: "text-emerald-700 dark:text-emerald-300",
-    pillActive: "bg-emerald-600 text-white border-emerald-600",
+    pillActive: "bg-emerald-600 text-white border-emerald-600 shadow-sm shadow-emerald-600/20",
+    spotlightBox:
+      "bg-gradient-to-br from-emerald-50 via-white to-emerald-50/60 dark:from-emerald-950/50 dark:via-zinc-900 dark:to-emerald-950/20 border-t-2 border-t-emerald-300 dark:border-t-emerald-800 border-l-[6px] border-l-emerald-600",
+    spotlightSubCard:
+      "bg-white/95 dark:bg-zinc-900/90 border border-emerald-200/90 dark:border-emerald-800/70",
   },
   amber: {
     tabActive: "bg-amber-600 text-white border-amber-600 shadow-md shadow-amber-600/20",
@@ -93,7 +109,11 @@ const ACCENT_STYLES: Record<
     softBg: "bg-amber-50/70 dark:bg-amber-950/20",
     border: "border-amber-200 dark:border-amber-900",
     text: "text-amber-800 dark:text-amber-300",
-    pillActive: "bg-amber-600 text-white border-amber-600",
+    pillActive: "bg-amber-600 text-white border-amber-600 shadow-sm shadow-amber-600/20",
+    spotlightBox:
+      "bg-gradient-to-br from-amber-50 via-white to-amber-50/60 dark:from-amber-950/50 dark:via-zinc-900 dark:to-amber-950/20 border-t-2 border-t-amber-300 dark:border-t-amber-800 border-l-[6px] border-l-amber-600",
+    spotlightSubCard:
+      "bg-white/95 dark:bg-zinc-900/90 border border-amber-200/90 dark:border-amber-800/70",
   },
 };
 
@@ -711,7 +731,7 @@ function GuidePageContent() {
 
                 {/* 여러 장일 경우 화면 전환 탭 */}
                 {shots.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     {shots.map((s, idx) => {
                       const isSel = idx === safeShotIdx;
                       return (
@@ -719,10 +739,10 @@ function GuidePageContent() {
                           key={s.src + idx}
                           type="button"
                           onClick={() => setActiveShotIdx(idx)}
-                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-all cursor-pointer ${
+                          className={`px-3 py-2 rounded-lg border text-xs font-extrabold transition-all cursor-pointer ${
                             isSel
                               ? accent.pillActive
-                              : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                              : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                           }`}
                         >
                           화면 {idx + 1}. {s.label}
@@ -733,7 +753,7 @@ function GuidePageContent() {
                 )}
 
                 {/* 메인 프리뷰 프레임 */}
-                <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100/70 dark:bg-zinc-950 overflow-hidden shadow-xs">
+                <div className={`rounded-2xl border-2 ${accent.border} bg-zinc-100/70 dark:bg-zinc-950 overflow-hidden shadow-sm`}>
                   <div className="relative group">
                     <button
                       type="button"
@@ -747,7 +767,7 @@ function GuidePageContent() {
                         alt={currentShot.label}
                         className="w-full max-h-[460px] object-contain bg-zinc-900/5 dark:bg-black/40 transition-transform duration-200"
                       />
-                      <div className="absolute top-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900/80 text-white text-[11px] font-semibold opacity-90 group-hover:opacity-100 shadow-md">
+                      <div className="absolute top-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900/85 text-white text-xs font-bold opacity-95 group-hover:opacity-100 shadow-md">
                         <ZoomIn className="h-3.5 w-3.5" />
                         <span>크게 보기</span>
                       </div>
@@ -763,7 +783,7 @@ function GuidePageContent() {
                             setActiveShotIdx((prev) => (prev - 1 + shots.length) % shots.length);
                           }}
                           aria-label="이전 화면"
-                          className="absolute left-2.5 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-zinc-900/70 hover:bg-zinc-900/90 text-white flex items-center justify-center shadow-lg transition-colors cursor-pointer"
+                          className="absolute left-2.5 top-1/2 -translate-y-1/2 h-10 w-10 rounded-full bg-zinc-900/75 hover:bg-zinc-900/95 text-white flex items-center justify-center shadow-lg transition-colors cursor-pointer"
                         >
                           <ChevronLeft className="h-5 w-5" />
                         </button>
@@ -774,7 +794,7 @@ function GuidePageContent() {
                             setActiveShotIdx((prev) => (prev + 1) % shots.length);
                           }}
                           aria-label="다음 화면"
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-zinc-900/70 hover:bg-zinc-900/90 text-white flex items-center justify-center shadow-lg transition-colors cursor-pointer"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 h-10 w-10 rounded-full bg-zinc-900/75 hover:bg-zinc-900/95 text-white flex items-center justify-center shadow-lg transition-colors cursor-pointer"
                         >
                           <ChevronRight className="h-5 w-5" />
                         </button>
@@ -782,17 +802,91 @@ function GuidePageContent() {
                     )}
                   </div>
 
-                  {/* 하단 캡션 바 */}
-                  <div className="px-4 py-3 bg-white dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
-                        화면 {safeShotIdx + 1}. {currentShot.label}
+                  {/* 하단 화면 핵심 설명 스포트라이트 패널 */}
+                  {(() => {
+                    const currentShotActions = activeStage.actions.filter(
+                      (a) => a.shotIndex === safeShotIdx
+                    );
+                    return (
+                      <div className={`px-5 py-5 sm:px-6 sm:py-5 space-y-4 ${accent.spotlightBox}`}>
+                        {/* 상단 배지 + 큰 화면 제목 */}
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                          <div className="space-y-2 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-extrabold shadow-xs ${accent.stepActive}`}
+                              >
+                                <Monitor className="h-3.5 w-3.5" />
+                                <span>현재 화면 설명</span>
+                              </span>
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-mono font-bold bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300">
+                                화면 {safeShotIdx + 1} / {shots.length}
+                              </span>
+                            </div>
+
+                            <h5 className="text-base sm:text-xl font-black text-zinc-900 dark:text-white tracking-tight leading-snug">
+                              화면 {safeShotIdx + 1}. {currentShot.label}
+                            </h5>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setLightboxIdx(safeShotIdx)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold shrink-0 self-start transition-colors cursor-pointer bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 ${accent.border} ${accent.text}`}
+                          >
+                            <ZoomIn className="h-3.5 w-3.5" />
+                            <span>화면 크게 확대</span>
+                          </button>
+                        </div>
+
+                        {/* 크고 선명한 핵심 설명 문구 */}
+                        <p className="text-sm sm:text-base font-bold text-zinc-800 dark:text-zinc-100 leading-relaxed">
+                          {currentShot.caption}
+                        </p>
+
+                        {/* 이 화면과 직접 연결된 핵심 작업 포인트 */}
+                        {currentShotActions.length > 0 && (
+                          <div className={`rounded-xl p-4 space-y-3 shadow-2xs ${accent.spotlightSubCard}`}>
+                            <div className={`flex items-center gap-1.5 text-xs font-extrabold ${accent.text}`}>
+                              <CheckCircle2 className="h-4 w-4 shrink-0" />
+                              <span>이 화면에서 확인 · 실행할 핵심 포인트 ({currentShotActions.length})</span>
+                            </div>
+                            <div className="space-y-3 divide-y divide-zinc-100 dark:divide-zinc-800">
+                              {currentShotActions.map((act, aIdx) => (
+                                <div
+                                  key={act.id}
+                                  className={`space-y-1.5 ${aIdx > 0 ? "pt-3" : ""}`}
+                                >
+                                  <div className="flex items-start gap-2">
+                                    <span
+                                      className={`inline-flex items-center justify-center h-5 w-5 rounded-full text-[11px] font-black font-mono shrink-0 mt-0.5 border ${accent.badge}`}
+                                    >
+                                      {aIdx + 1}
+                                    </span>
+                                    <div className="space-y-1 min-w-0 flex-1">
+                                      <div className="text-sm font-extrabold text-zinc-900 dark:text-zinc-100 leading-snug">
+                                        {act.title}
+                                      </div>
+                                      <p className="text-xs sm:text-[13px] text-zinc-700 dark:text-zinc-300 leading-relaxed">
+                                        {act.detail}
+                                      </p>
+                                      {act.uiHint && (
+                                        <div className="pt-0.5">
+                                          <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700">
+                                            위치 · 버튼: {act.uiHint}
+                                          </span>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
-                        {currentShot.caption}
-                      </p>
-                    </div>
-                  </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}
@@ -1075,12 +1169,37 @@ function GuidePageContent() {
             </div>
 
             {/* 하단 설명 및 썸네일 전환 */}
-            <div className="px-4 py-3 bg-zinc-950 border-t border-zinc-800 space-y-2">
-              <p className="text-xs text-zinc-200 leading-relaxed">
-                {shots[lightboxIdx].caption}
-              </p>
+            <div className="px-5 py-4 bg-zinc-950 border-t-2 border-sky-500/60 space-y-3">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-sky-400">
+                  <Monitor className="h-3.5 w-3.5" />
+                  <span>현재 화면 설명</span>
+                </div>
+                <p className="text-sm sm:text-base font-bold text-white leading-relaxed">
+                  {shots[lightboxIdx].caption}
+                </p>
+              </div>
+              {(() => {
+                const modalActions = activeStage.actions.filter(
+                  (a) => a.shotIndex === lightboxIdx
+                );
+                if (modalActions.length === 0) return null;
+                return (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {modalActions.map((act, i) => (
+                      <span
+                        key={act.id}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-xs font-semibold text-zinc-100"
+                      >
+                        <span className="text-sky-400 font-black">{i + 1}.</span>
+                        <span>{act.title}</span>
+                      </span>
+                    ))}
+                  </div>
+                );
+              })()}
               {shots.length > 1 && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-zinc-800/80">
                   {shots.map((s, idx) => (
                     <button
                       key={s.src + idx}
@@ -1089,7 +1208,7 @@ function GuidePageContent() {
                         setLightboxIdx(idx);
                         setActiveShotIdx(idx);
                       }}
-                      className={`px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer transition-colors ${
+                      className={`px-2.5 py-1.5 rounded-md text-xs font-bold border cursor-pointer transition-colors ${
                         idx === lightboxIdx
                           ? "bg-sky-600 border-sky-500 text-white"
                           : "bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200"
