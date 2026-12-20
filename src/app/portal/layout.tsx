@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
-import { LogOut, Clock, Sun, Moon, Sparkles, RefreshCw, ShieldAlert, ArrowLeft, BookOpen, KeyRound } from "lucide-react";
+import { LogOut, Clock, Sun, Moon, Sparkles, RefreshCw, ShieldAlert, ArrowLeft, BookOpen, KeyRound, Compass } from "lucide-react";
 import { useRouter, usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import { NotificationCenter } from "@/components/layout/notification-center";
@@ -101,6 +101,13 @@ function PortalHeader({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  };
+
+  const handleOpenUserGuide = () => {
+    const params = new URLSearchParams();
+    if (role) params.set("role", role);
+    if (pathname) params.set("from", pathname);
+    window.open(`/guide?${params.toString()}`, "_blank", "noopener,noreferrer");
   };
 
   const fetchUsage = async () => {
@@ -243,6 +250,18 @@ function PortalHeader({
           </div>
         )}
         */}
+
+        {/* 사용자 따라하기 인터랙티브 가이드 버튼 (새 탭으로 현재 화면 맞춤 오픈) */}
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer"
+          onClick={handleOpenUserGuide}
+          title="현재 화면에 맞춘 단계별 사용자 따라하기 가이드 새 창 열기"
+        >
+          <Compass className="h-3.5 w-3.5" />
+          <span>사용자 따라하기</span>
+        </Button>
 
         {/* 유저 매뉴얼 PDF 다운로드 버튼 */}
         <Button

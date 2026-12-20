@@ -409,7 +409,16 @@ export default function LoginPage() {
           </div>
 
           {/* 하단 푸터 안내문 */}
-          <div className="pt-6 border-t border-blue-900/60 mt-6 text-center">
+          <div className="pt-6 border-t border-blue-900/60 mt-6 text-center space-y-2">
+            <a
+              href={`/guide?role=${currentMeta.role}&from=/auth/login`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-sky-300 hover:text-sky-200 underline underline-offset-4 transition-colors"
+            >
+              <span>처음이신가요? 역할별 「사용자 따라하기」 가이드 열기</span>
+              <ArrowRight className="h-3 w-3" />
+            </a>
             <p className="text-[11px] text-blue-300/60 flex items-center justify-center gap-1.5">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
               <span>ARCFORGE 엔터프라이즈 보안 인증 기준을 준수합니다.</span>
