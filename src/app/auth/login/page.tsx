@@ -18,7 +18,7 @@ import {
   Sparkles
 } from "lucide-react";
 import { saveRoleSession, RoleType } from "@/lib/role-store";
-import { findUserByLoginId, useUserAccountStore } from "@/lib/user-store";
+import { findUserByLoginId, saveUserAccountsToStorage, useUserAccountStore } from "@/lib/user-store";
 import { verifyPassword, DEFAULT_INITIAL_PASSWORD } from "@/lib/auth-crypto";
 
 type TabRole = "mpsi" | "admin" | "mold" | "mass";
@@ -116,13 +116,36 @@ export default function LoginPage() {
     setLoading(true);
 
     const trimmedId = currentCred.id.trim();
-    const account = findUserByLoginId(trimmedId);
+
+    // 최신 DB 계정 정보로 비밀번호 검증 (타 기기/직전 비밀번호 변경 즉시 반영)
+    let account = findUserByLoginId(trimmedId);
+    try {
+      const res = await fetch("/api/v1/admin/users", { cache: "no-store" });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+          saveUserAccountsToStorage(json.data);
+          const freshMatch = json.data.find(
+            (u: any) => String(u.userId || "").toLowerCase() === trimmedId.toLowerCase()
+          );
+          if (freshMatch) account = freshMatch;
+        }
+      }
+    } catch {
+      // fallback to cached account
+    }
+
+    if (account && account.isUsed === false) {
+      alert("비활성화된 계정입니다. 시스템 관리자에게 문의해주세요.");
+      setLoading(false);
+      return;
+    }
 
     // 계정이 존재하는 경우 단방향 암호화 해시 검증
     if (account && account.passwordHash) {
       const isMatch = await verifyPassword(currentCred.pass, account.passwordHash);
       if (!isMatch) {
-        alert("비밀번호가 일치하지 않습니다. 다시 확인해주세요.\n(초기 표준 비밀번호: Mpsi2026!@)");
+        alert("비밀번호가 일치하지 않습니다. 다시 확인해주세요.");
         setLoading(false);
         return;
       }
@@ -153,6 +176,7 @@ export default function LoginPage() {
         : "(주)뉴몰드 사출품질팀");
 
     const session = {
+      userId: account?.userId || trimmedId,
       role,
       vendorName,
       userName,

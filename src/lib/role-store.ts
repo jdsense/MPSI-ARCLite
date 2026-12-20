@@ -30,6 +30,7 @@ export const MASS_VENDOR_LIST: VendorItem[] = [
 ];
 
 export interface RoleSession {
+  userId?: string;
   role: RoleType;
   vendorName: string;
   userName: string;

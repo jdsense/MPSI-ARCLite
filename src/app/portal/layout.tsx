@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Button } from "@/components/ui/button";
-import { LogOut, Clock, Sun, Moon, Sparkles, RefreshCw, ShieldAlert, ArrowLeft, BookOpen } from "lucide-react";
+import { LogOut, Clock, Sun, Moon, Sparkles, RefreshCw, ShieldAlert, ArrowLeft, BookOpen, KeyRound } from "lucide-react";
 import { useRouter, usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import { NotificationCenter } from "@/components/layout/notification-center";
@@ -17,6 +17,7 @@ import {
 } from "@/lib/menu-store";
 import { ArcWizardFloating } from "@/components/vibe-coding/arc-wizard-floating";
 import { ArcColumnOverrides } from "@/components/vibe-coding/arc-column-overrides";
+import { ChangePasswordModal } from "@/components/change-password-modal";
 
 interface HeaderAiUsage {
   date: string;
@@ -91,6 +92,7 @@ function PortalHeader({
   const isAdmin = role === "ADMIN";
   const [aiUsage, setAiUsage] = useState<HeaderAiUsage | null>(null);
   const [showUsageDetail, setShowUsageDetail] = useState(false);
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
   const handleDownloadManual = () => {
     const link = document.createElement("a");
@@ -280,6 +282,17 @@ function PortalHeader({
         
         <div className="h-4 w-px bg-zinc-200 dark:bg-zinc-800" />
 
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 gap-1.5 text-xs text-zinc-600 dark:text-zinc-300 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40 transition-colors cursor-pointer"
+          onClick={() => setIsPasswordModalOpen(true)}
+          title="내 계정 비밀번호 직접 변경"
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">비밀번호 변경</span>
+        </Button>
+
         <Button 
           variant="ghost" 
           size="sm" 
@@ -290,6 +303,11 @@ function PortalHeader({
           로그아웃
         </Button>
       </div>
+
+      <ChangePasswordModal
+        open={isPasswordModalOpen}
+        onClose={() => setIsPasswordModalOpen(false)}
+      />
     </header>
   );
 }
