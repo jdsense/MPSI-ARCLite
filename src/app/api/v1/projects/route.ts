@@ -279,9 +279,19 @@ export async function GET(request: NextRequest) {
 
     let existingRows = [...res.rows];
     const existingProjectIds = new Set(existingRows.map((r) => r.ProjectID));
+    const existingQuoteNos = new Set(
+      existingRows
+        .map((r) => String(r.SalesDocumentNumber || '').trim().toUpperCase())
+        .filter(Boolean)
+    );
 
-    // 2. MpsiMoldDesign 또는 MpsiMoldQuotation에는 있으나 ProjectMaster에 누락된 프로젝트 자동 Backfill
+    // 2. MpsiMoldDesign에는 있으나 ProjectMaster에 누락된 정식 프로젝트 자동 Backfill
+    // 주의: 'Q'로 시작하는 미승격 임시 견적번호는 프로젝트 승격 전 단계이므로 ProjectMaster에 자동 생성하지 않음
+    // (최종 외주 결정 후 프로젝트 승격 시 Q행 + MI행 중복 생성 방지)
     for (const [pId, d] of Object.entries(designsByProject)) {
+      const upperPid = String(pId || '').trim().toUpperCase();
+      if (!upperPid || upperPid.startsWith('Q')) continue;
+      if (existingQuoteNos.has(upperPid)) continue;
       if (!existingProjectIds.has(pId)) {
         try {
           await syncProjectMasterSequence();
@@ -791,6 +801,24 @@ export async function POST(request: NextRequest) {
     const dbProjectId = (changeType && changeType !== 'N001')
       ? `${projectNo}__${changeType}`
       : (moldDegree && moldDegree !== 'M1' ? `${projectNo}__${moldDegree}` : projectNo);
+
+    // 원청사 견적(Q번호)에서 정식 프로젝트(MI번호)로 승격 등록되는 경우,
+    // 혹시 이전 단계에서 잔존한 임시 Q번호 ProjectMaster 행이 있으면 정리하여 중복 생성을 원천 차단
+    if (
+      fullDetails.isPromotedFromQuote &&
+      estimateNo &&
+      estimateNo.toUpperCase().startsWith('Q') &&
+      estimateNo.toUpperCase() !== dbProjectId.toUpperCase()
+    ) {
+      try {
+        await query(
+          `DELETE FROM "ProjectMaster" WHERE "EnterpriseID" = $1 AND "ProjectID" = $2`,
+          [enterpriseId, estimateNo]
+        );
+      } catch (cleanupErr) {
+        console.warn('[POST /api/v1/projects] Legacy Q-row cleanup warning:', cleanupErr);
+      }
+    }
 
     const params = [
       enterpriseId,                                // $1 EnterpriseID

@@ -779,6 +779,18 @@ export async function PUT(req: NextRequest) {
       } catch (syncErr) {
         console.warn("[PrimeQuotation PUT] MoldDesign sync warning:", syncErr);
       }
+
+      // 4) 승격 이전 임시 Q번호로 ProjectMaster에 잔존한 중복 행이 있다면 정리
+      if (oldNo.toUpperCase().startsWith("Q") && oldNo.toUpperCase() !== newPjtNo.toUpperCase()) {
+        try {
+          await query(
+            `DELETE FROM "ProjectMaster" WHERE "ProjectID" = $1`,
+            [oldNo]
+          );
+        } catch (cleanErr) {
+          console.warn("[PrimeQuotation PUT] Stray Q ProjectMaster cleanup warning:", cleanErr);
+        }
+      }
     }
 
     return NextResponse.json({
