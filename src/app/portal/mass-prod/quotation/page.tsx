@@ -196,7 +196,7 @@ export default function MassProductionQuotationPage() {
       const resinPrice = 2800;
       const machineTon = (found as any).machineTon 
         ? (String((found as any).machineTon).includes("T") ? String((found as any).machineTon) : `${(found as any).machineTon}T`) 
-        : (found.facilityEvent?.includes("T") ? found.facilityEvent : "700T");
+        : (found.facilityEvent?.includes("T") ? found.facilityEvent : "");
       const calc = calculateCosts(resinPrice, partW, runnerW, cav, 35);
 
       // 프로젝트 번호는 항상 M으로 시작 보장
@@ -1143,7 +1143,7 @@ export default function MassProductionQuotationPage() {
                           {item.resinSpec}
                         </div>
                         <div className="text-[10px] text-zinc-400">
-                          {item.cavity} · {item.machineTonnage}
+                          {item.cavity}{item.machineTonnage ? ` · ${item.machineTonnage}` : ""}
                         </div>
                       </td>
 
@@ -1622,7 +1622,7 @@ export default function MassProductionQuotationPage() {
                 <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-xs">
                   <div className="p-2 bg-zinc-50 dark:bg-zinc-800/50 rounded border">
                     <span className="text-zinc-400 text-[10px] block">사출기 사양</span>
-                    <span className="font-semibold text-zinc-800 dark:text-zinc-200">{selectedItem.machineTonnage || "650T"}</span>
+                    <span className="font-semibold text-zinc-800 dark:text-zinc-200">{selectedItem.machineTonnage || "-"}</span>
                   </div>
                   <div className="p-2 bg-zinc-50 dark:bg-zinc-800/50 rounded border">
                     <span className="text-zinc-400 text-[10px] block">적용 수지(Resin)</span>

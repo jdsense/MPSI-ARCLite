@@ -95,7 +95,7 @@ function mapRowToItem(
   const actualCavity = pm.cavity || tm.cavity || note.cavity || "1*2 Cavity";
   const actualMachineTon = pm.machineTon 
     ? (String(pm.machineTon).includes("T") ? String(pm.machineTon) : `${pm.machineTon}T`) 
-    : (note.machineTonnage || "700T");
+    : (note.machineTonnage || "");
   const actualResin = pm.resinSpec || note.resinSpec || "PP 컴파운드 사출물";
   const actualPartWeight = (pm.partWeight ? Number(pm.partWeight) : 0) || note.partWeightGram || 100;
   const actualMonthlyVolume = (pm.annualVolume ? Math.round(Number(pm.annualVolume) / 12) : 0) ||

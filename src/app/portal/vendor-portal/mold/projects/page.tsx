@@ -627,7 +627,7 @@ export default function VendorMoldProjectsPage() {
                       <div>1. 제품 중량: <b className="font-mono text-purple-700">{selectedProject.partWeight || "420g"}</b></div>
                       <div>2. 캐비티 수: <b className="font-mono font-bold">{selectedProject.cavity || "1*2"}</b></div>
                       <div>3. 연간 볼륨(EAU): <b className="font-mono text-sky-600">{typeof selectedProject.annualVolume === "number" ? selectedProject.annualVolume.toLocaleString() : selectedProject.annualVolume || "50,000"} ea/년</b></div>
-                      <div>4. 사출기 톤수: <b className="font-mono">{selectedProject.machineTon || "650T"}</b></div>
+                      <div>4. 사출기 톤수: <b className="font-mono">{selectedProject.machineTon || "-"}</b></div>
                       <div>5. HRS 사양: <b className="text-purple-700">{selectedProject.hrsSpec || "밸브게이트 2-Drop"}</b></div>
                       <div>6. 금형 소재: <b className="font-mono font-bold">{selectedProject.moldMaterial || "NAK80"}</b></div>
                       <div>7. 원자재(레진): <b className="font-bold text-zinc-800 dark:text-zinc-200">{selectedProject.resinSpec || "PP-EPDM"}</b></div>
@@ -914,7 +914,7 @@ export default function VendorMoldProjectsPage() {
                       <div><span className="text-zinc-500">1. 제품 중량:</span> <b className="font-mono text-zinc-800 dark:text-zinc-200 ml-1">{curProject.partWeight || "420g"}</b></div>
                       <div><span className="text-zinc-500">2. 캐비티 수:</span> <b className="font-mono text-zinc-800 dark:text-zinc-200 ml-1">{curProject.cavity || "1*2"}</b></div>
                       <div><span className="text-zinc-500">3. 연간 볼륨:</span> <b className="font-mono text-purple-700 ml-1">{curProject.annualVolume ? `${Number(curProject.annualVolume).toLocaleString()} ea` : "50,000 ea/년"}</b></div>
-                      <div><span className="text-zinc-500">4. 사출기 톤수:</span> <b className="font-mono text-zinc-800 dark:text-zinc-200 ml-1">{curProject.machineTon || "650T"}</b></div>
+                      <div><span className="text-zinc-500">4. 사출기 톤수:</span> <b className="font-mono text-zinc-800 dark:text-zinc-200 ml-1">{curProject.machineTon || "-"}</b></div>
                       <div><span className="text-zinc-500">5. HRS 사양:</span> <b className="font-mono text-indigo-700 ml-1">{curProject.hrsSpec || "밸브게이트 2-Drop"}</b></div>
                       <div><span className="text-zinc-500">6. 금형 소재:</span> <b className="font-mono text-purple-700 ml-1">{curProject.moldMaterial || "NAK80"}</b></div>
                       <div><span className="text-zinc-500">7. 원자재:</span> <b className="font-mono text-zinc-800 dark:text-zinc-200 ml-1">{curProject.resinSpec || "PP-EPDM"}</b></div>

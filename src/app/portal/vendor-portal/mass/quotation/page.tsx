@@ -157,7 +157,7 @@ export default function VendorMassQuotationPage() {
     targetCycleTime: 32,
     targetMassApprovalDate: "2026-08-30",
     massStartDate: "2026-09-15",
-    machineTonnage: "450T 정밀사출기",
+    machineTonnage: "",
     materialCost: 0,
     processingCost: 0,
     overheadCost: 0,
@@ -703,7 +703,7 @@ export default function VendorMassQuotationPage() {
                         {item.resinSpec}
                       </div>
                       <div className="text-[10px] text-zinc-400">
-                        {item.cavity} · {item.machineTonnage}
+                        {item.cavity}{item.machineTonnage ? ` · ${item.machineTonnage}` : ""}
                       </div>
                     </td>
                     <td className="py-2 px-2 text-center font-mono text-blue-600 font-bold whitespace-nowrap">
@@ -803,7 +803,7 @@ export default function VendorMassQuotationPage() {
                   <div>· 제품명: <b className="text-zinc-900 dark:text-zinc-100">{selectedItem.productName}</b></div>
                   <div>· 고객사: <b>{selectedItem.customerName}</b></div>
                   <div>· 수지(Resin): <b className="font-mono text-emerald-700 dark:text-emerald-400">{selectedItem.resinSpec}</b></div>
-                  <div>· Cavity/사출기: <b>{selectedItem.cavity} / {selectedItem.machineTonnage}</b></div>
+                  <div>· Cavity/사출기: <b>{selectedItem.cavity} / {selectedItem.machineTonnage || "-"}</b></div>
                 </div>
                 {selectedItem.notes && (
                   <div className="text-[11px] text-zinc-500 dark:text-zinc-400 pt-1 border-t">
